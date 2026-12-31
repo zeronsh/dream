@@ -348,6 +348,7 @@ never_loses actor.mail.Mailbox<M>.receive M by packages/actor/src/actor/mail.dre
 never_loses actor.mail.Mailbox<M>.send M by packages/actor/src/actor/mail.dream
 never_loses actor.mail.Mailbox<M>.serve M by packages/actor/src/actor/mail.dream
 never_loses actor.mail.Mailbox<M>.take_first M by packages/actor/src/actor/mail.dream
+never_loses gpu.metal.both_of R by packages/gpu/src/gpu/metal.dream
 never_loses std.box.Box<T>.contents_mut T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.box.Box<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.box.Box<T>.unbox T by tests/run/promises/linear_values_in_collections_come_out_once.dream

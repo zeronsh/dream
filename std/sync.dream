@@ -241,6 +241,14 @@ impl<T: Int> Atomic<T> {
     pub fn tally(self, value: T) { atomic_tally(self.cell, value) }
 }
 
+impl Atomic<u32> {
+    @raw
+    pub fn wait(self, while_it_is: u32) { futex_wait(self.cell, while_it_is) }
+
+    @raw
+    pub fn wake(self) { futex_wake(self.cell, 1) }
+}
+
 @sealed
 pub struct Atomics<T> {
     first: ptr<T>

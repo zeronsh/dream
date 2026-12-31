@@ -2,25 +2,30 @@
 @small
 
 use std.alloc.{Heap, in_heap}
-use std.c.{CStr, Foreign, Function}
+use std.c.{CStr, Foreign, Function, Outside}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, fn_addr, int_to_ptr, mut_slice_from_raw, own_place, size_of,
     slice_from_raw, slice_ptr
 }
 use std.mem.{Plain, Wordwise}
 use std.memory.agreed
-use std.objc.{NSError, NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
+use std.objc.{NSError, NSString, Object, Own, Problem, Selector, keep, objc, pool, seen_as}
 use std.rt.panic
-use std.sync.Confined
+use std.sync.{Atomic, Confined}
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
+use gpu.helper.{
+    Errand, MOST_HELPERS, awaits_errand, begins_errand, ends_errand, first_errand, gives_errand,
+    helper_for, kept_for_good, left_of, new_errand, next_errand, sends_away, starts,
+    waits_until_gone
+}
 use gpu.maker.{Maker, number_of}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use gpu.turns.{MOST_NOTED, Turns}
 use std.shader.{
-    Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
-    Shader, Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
-    trouble_of, word_at
+    Blend, Canvas, ColorProgram, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place,
+    PointProgram, Points, Run, RunProgram, RunShape, Shader, Shape, Shown, Started, WORDS_OF_DRAW,
+    bytes_at, counted, keeps_near, put_word, trouble_of, word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -573,6 +578,7 @@ struct Core {
     took: i64? = None
     lost: usize = 0
     ran: [Ran; RAN] = [Ran {}; RAN]
+    helper: usize = 0
     turns: Turns = Turns {}
     notes: [Turn; MOST_NOTED] = [Turn {}; MOST_NOTED]
     slow_runs: u64 = 0
@@ -1255,6 +1261,7 @@ impl Gpu {
             drop_object(look(core).slots[i].stage.object)
             drop_object(look(core).slots[i].troubles)
         }
+        buries_helper(core)
         drop_object(look(core).stage.object)
         for i in 0..4usize { drop_object(look(core).spares[i].object) }
         for i in 0..3usize { drop_object(look(core).depths[i]) }
@@ -1298,49 +1305,16 @@ impl Gpu {
         defer vertex.release()
         let fragment = shaders.function(plan.fragment)
         defer fragment.release()
-        let state =
-            self.drawn_by(vertex.get(), Some(fragment.get()), plan.format, plan.blend, false)?
+        let state = drawn_by(
+            self.device.get(),
+            vertex.get(),
+            Some(fragment.get()),
+            plan.format,
+            plan.blend,
+            false
+        )?
         is_made(self.core)
         Pipeline { state: move state, core: self.core }
-    }
-
-    fn drawn_by(
-        self,
-        vertex: view MTLFunction,
-        fragment: (view MTLFunction)?,
-        format: Format,
-        blend: Blend,
-        has_depth: bool,
-        rest: Rest = Rest {}
-    ) -> Own<MTLRenderPipelineState>
-        needs Foreign, Alloc
-        fails Problem
-    {
-        let description = MTLRenderPipelineDescriptor.new()
-        defer description.release()
-        description.setVertexFunction(vertex)
-        if fragment is Some(f) { description.setFragmentFunction(f) }
-        if has_depth { description.setDepthAttachmentPixelFormat(Format.Deep.number()) }
-        for i in 0..rest.count + 1 {
-            if format == Deep { break }
-            let own = if i == 0 { format } else { rest.formats[i - 1] }
-            let color = description.colorAttachments().objectAtIndexedSubscript(i)
-            color.setPixelFormat(own.number())
-            if blend != Replace && own.is_blended() {
-                let (from, to) = match blend {
-                    Replace => (1usize, 0usize)
-                    Over => (4, 5)
-                    Blend.Add => (4, 1)
-                    Premultiplied => (1, 5)
-                }
-                color.setBlendingEnabled(true)
-                color.setSourceRGBBlendFactor(from)
-                color.setSourceAlphaBlendFactor(1)
-                color.setDestinationRGBBlendFactor(to)
-                color.setDestinationAlphaBlendFactor(to)
-            }
-        }
-        self.device.newRenderPipelineStateWithDescriptor(description.get())?
     }
 
     pub fn kernel(self, shaders: Shaders, name: str) -> Kernel
@@ -1477,6 +1451,41 @@ impl Gpu {
         is_made(self.core)
         Layer { own: move own, view: keep(v), core: self.core, surface, seen: seen.address() }
     }
+
+    pub fn prepare<K: RunProgram>(self)
+        needs Foreign
+    {
+        for made in K.programs() { prepares_kernel(self, made()) }
+    }
+
+    pub fn prepare_paint<P: PointProgram, C: ColorProgram<P.Seen>>(
+        self,
+        into: [Format] = [Color],
+        has_depth: bool = false,
+        shape: Shape = Triangles,
+        blend: Blend = Replace,
+        depth: Depth = Writes,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        depth_state(self, if has_depth { depth } else { Ignores })
+        for points in P.programs() {
+            for colors in C.programs() {
+                prepares_drawing(self, points(), Some(colors()), into, has_depth, shape, blend)
+            }
+        }
+    }
+
+    pub fn prepare_depth<P: PointProgram>(self, shape: Shape = Triangles, culls: bool = false)
+        needs Foreign
+    {
+        for points in P.programs() {
+            prepares_drawing(self, points(), None, [Deep], true, shape, Replace)
+        }
+    }
+
+    pub fn preparing(self) -> usize { left_of(look(self.core).helper) }
 
     pub fn run<G: RunShape>(self, what: Run<G>)
         needs Foreign
@@ -2023,6 +2032,45 @@ fn keeping_numbers() -> Own<MTLCompileOptions>
     options
 }
 
+fn drawn_by(
+    device: view MTLDevice,
+    vertex: view MTLFunction,
+    fragment: (view MTLFunction)?,
+    format: Format,
+    blend: Blend,
+    has_depth: bool,
+    rest: Rest = Rest {}
+) -> Own<MTLRenderPipelineState>
+    needs Foreign, Alloc
+    fails Problem
+{
+    let description = MTLRenderPipelineDescriptor.new()
+    defer description.release()
+    description.setVertexFunction(vertex)
+    if fragment is Some(f) { description.setFragmentFunction(f) }
+    if has_depth { description.setDepthAttachmentPixelFormat(Format.Deep.number()) }
+    for i in 0..rest.count + 1 {
+        if format == Deep { break }
+        let own = if i == 0 { format } else { rest.formats[i - 1] }
+        let color = description.colorAttachments().objectAtIndexedSubscript(i)
+        color.setPixelFormat(own.number())
+        if blend != Replace && own.is_blended() {
+            let (from, to) = match blend {
+                Replace => (1usize, 0usize)
+                Over => (4, 5)
+                Blend.Add => (4, 1)
+                Premultiplied => (1, 5)
+            }
+            color.setBlendingEnabled(true)
+            color.setSourceRGBBlendFactor(from)
+            color.setSourceAlphaBlendFactor(1)
+            color.setDestinationRGBBlendFactor(to)
+            color.setDestinationAlphaBlendFactor(to)
+        }
+    }
+    device.newRenderPipelineStateWithDescriptor(description.get())?
+}
+
 struct Job {
     device: usize
     text: usize
@@ -2095,29 +2143,42 @@ fn function_of(gpu: Gpu, shader: Shader, level: u32 = 0) -> Own<MTLFunction>
     named(library)
 }
 
-fn both_of(gpu: Gpu, points: Shader, colors: Shader) -> (Own<MTLFunction>, Own<MTLFunction>)
+@never_loses("R")
+fn both_of<R>(
+    device: view MTLDevice,
+    text: view NSString,
+    other: once fn() -> R
+) -> (Own<MTLLibrary>?, R)
     needs Foreign
 {
-    provide Alloc = in_heap(heap_of(gpu.core))
-    let text = text_of(points)
-    defer text.release()
     let options = keeping_numbers()
     defer options.release()
     let ended = dispatch_semaphore_create(0)
     var job = Job {
-        device: addr_of(gpu.device.get()).address(),
-        text: addr_of(text.get()).address(),
+        device: addr_of(device).address(),
+        text: addr_of(text).address(),
         options: addr_of(options.get()).address(),
         ended
     }
     let at = addr_of_mut(mut job)
     dispatch_async_f(dispatch_get_global_queue(0, 0), at, compiled)
-    let fragment = function_of(gpu, colors, colors.level_from(points))
+    let result = other()
     dispatch_semaphore_wait(ended, FOREVER)
     dispatch_release(ended)
     let made = at.load().made
-    if made == 0 { return (function_of(gpu, points), move fragment) }
-    let library: Own<MTLLibrary> = Own.of(int_to_ptr<MTLLibrary>(made))
+    if made == 0 { return (None, move result) }
+    (Some(Own.of(int_to_ptr<MTLLibrary>(made))), move result)
+}
+
+fn functions_of(gpu: Gpu, points: Shader, colors: Shader) -> (Own<MTLFunction>, Own<MTLFunction>)
+    needs Foreign
+{
+    provide Alloc = in_heap(heap_of(gpu.core))
+    let text = text_of(points)
+    defer text.release()
+    let other = || function_of(gpu, colors, colors.level_from(points))
+    let (library, fragment) = both_of(gpu.device.get(), text.get(), other)
+    let Some(library) = move library else { return (function_of(gpu, points), move fragment) }
     defer library.release()
     (named(library), move fragment)
 }
@@ -2129,6 +2190,9 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
     if known(gpu.core, first, 0, Color, Replace, false, Rest {}) is Some(state) {
         return object<MTLComputePipelineState>(state)
     }
+    var state = 0usize
+    takes_prepared(gpu.core, first, 0, Color, Replace, false, Rest {}, mut state)
+    if state != 0 { return object<MTLComputePipelineState>(state) }
     let function = function_of(gpu, shader)
     defer function.release()
     provide Alloc = in_heap(heap_of(gpu.core))
@@ -2174,19 +2238,30 @@ fn pipeline_of(
     if known(gpu.core, first, second, format, blend, has_depth, rest) is Some(state) {
         return object<MTLRenderPipelineState>(state)
     }
+    var state = 0usize
+    takes_prepared(gpu.core, first, second, format, blend, has_depth, rest, mut state)
+    if state != 0 { return object<MTLRenderPipelineState>(state) }
     provide Alloc = in_heap(heap_of(gpu.core))
     let made = match colors {
         Some(colors) => {
             colors_fit(colors, format, rest, has_depth, blend)
-            let (vertex, fragment) = both_of(gpu, points, colors)
+            let (vertex, fragment) = functions_of(gpu, points, colors)
             defer vertex.release()
             defer fragment.release()
-            try gpu.drawn_by(vertex.get(), Some(fragment.get()), format, blend, has_depth, rest)
+            try drawn_by(
+                gpu.device.get(),
+                vertex.get(),
+                Some(fragment.get()),
+                format,
+                blend,
+                has_depth,
+                rest
+            )
         }
         None => {
             let vertex = function_of(gpu, points)
             defer vertex.release()
-            try gpu.drawn_by(vertex.get(), None, format, blend, has_depth)
+            try drawn_by(gpu.device.get(), vertex.get(), None, format, blend, has_depth)
         }
     }
     let state = made catch {
@@ -2206,6 +2281,223 @@ fn colors_fit(shader: Shader, format: Format, rest: Rest, has_depth: bool, blend
         mixed |= (rest.formats[i].is_blended() as u32) << (i + 1) as u32
     }
     shader.check_targets(rest.count + 1, whole, mixed, has_depth, blend)
+}
+
+@ordered
+struct Wish {
+    errand: Errand
+    at: Atomic<usize>
+    device: usize
+    vertex: String
+    fragment: String
+    is_kernel: bool
+    is_taken: bool = false
+    first: usize
+    second: usize = 0
+    format: Format = Color
+    blend: Blend = Replace
+    has_depth: bool = false
+    rest: Rest = Rest {}
+}
+
+fn is_wished(
+    w: Wish,
+    first: usize,
+    second: usize,
+    format: Format,
+    blend: Blend,
+    has_depth: bool,
+    rest: Rest
+) -> bool {
+    w.first == first &&
+        w.second == second &&
+        w.format == format &&
+        w.blend == blend &&
+        w.has_depth == has_depth &&
+        w.rest == rest
+}
+
+fn fulfils(at: usize) {
+    provide Foreign = Outside {}
+    provide Alloc = Arena {}
+    let w = seen<Wish>(at)
+    pool(|| if try made_beside(w) is Ok(made) { w.at.store(made) })
+}
+
+fn function_beside(device: view MTLDevice, text: str) -> Own<MTLFunction>
+    needs Foreign, Alloc
+    fails Problem
+{
+    let text = NSString.of(text)
+    defer text.release()
+    let options = keeping_numbers()
+    defer options.release()
+    let library = device.newLibraryWithSource(text.get(), options.get())?
+    defer library.release()
+    named(library)
+}
+
+fn made_beside(w: Wish) -> usize
+    needs Foreign, Alloc
+    fails Problem
+{
+    let device = object<MTLDevice>(w.device)
+    if w.is_kernel {
+        let function = function_beside(device, w.vertex)?
+        defer function.release()
+        return device.newComputePipelineStateWithFunction(function.get())?.give_up().address()
+    }
+    if w.fragment.len == 0 {
+        let vertex = function_beside(device, w.vertex)?
+        defer vertex.release()
+        return drawn_by(device, vertex.get(), None, w.format, w.blend, w.has_depth)?
+            .give_up()
+            .address()
+    }
+    let text = NSString.of(w.vertex)
+    defer text.release()
+    let other = || try function_beside(device, w.fragment)
+    let (library, fragment) = both_of(device, text.get(), other)
+    let Some(library) = move library else {
+        fragment?.release()
+        return 0
+    }
+    defer library.release()
+    let fragment = fragment?
+    defer fragment.release()
+    let vertex = named(library)
+    defer vertex.release()
+    drawn_by(device, vertex.get(), Some(fragment.get()), w.format, w.blend, w.has_depth, w.rest)?
+        .give_up()
+        .address()
+}
+
+fn asks_beside(core: usize, move new: Wish)
+    needs Foreign
+{
+    let w = move new
+    if known(core, w.first, w.second, w.format, w.blend, w.has_depth, w.rest) is Some(_) { return }
+    var at = first_errand(look(core).helper)
+    while at != 0 {
+        let old = seen<Wish>(at)
+        if is_wished(old, w.first, w.second, w.format, w.blend, w.has_depth, w.rest) { return }
+        at = next_errand(at)
+    }
+    provide Alloc = in_heap(heap_of(core))
+    if look(core).helper == 0 {
+        let at = kept_for_good(helper_for(fulfils))
+        if !starts(at, MOST_HELPERS) { return }
+        change(core, |mut c| c.helper = at)
+    }
+    gives_errand(look(core).helper, kept_for_good(move w))
+}
+
+@only_with(asks_beside)
+fn takes_prepared(
+    core: usize,
+    first: usize,
+    second: usize,
+    format: Format,
+    blend: Blend,
+    has_depth: bool,
+    rest: Rest,
+    mut into: usize
+) {
+    var at = first_errand(look(core).helper)
+    while at != 0 && !is_wished(seen<Wish>(at), first, second, format, blend, has_depth, rest) {
+        at = next_errand(at)
+    }
+    if at == 0 { return }
+    if begins_errand(at) { return ends_errand(at) }
+    awaits_errand(at)
+    let made = seen<Wish>(at).at.load()
+    if made == 0 || seen<Wish>(at).is_taken { return }
+    changed<Wish, ()>(at, |mut w| w.is_taken = true)
+    let next = look(core).made
+    remember(core, Made { first, second, format, blend, has_depth, rest, state: made, next })
+    into = made
+}
+
+@only_with(asks_beside)
+fn buries_helper(core: usize)
+    needs Foreign
+{
+    let helper = look(core).helper
+    if helper == 0 { return }
+    sends_away(helper)
+    waits_until_gone(helper)
+    var at = first_errand(helper)
+    while at != 0 {
+        if !seen<Wish>(at).is_taken { drop_object(seen<Wish>(at).at.load()) }
+        at = next_errand(at)
+    }
+}
+
+fn words_for(shader: Shader, level: u32 = 0) -> String
+    needs Alloc
+{
+    let text = str.from_utf8_prefix(shader.code)
+    if level == 0 { text.to_string() } else { with_flat(text, level) }
+}
+
+fn prepares_kernel(gpu: Gpu, shader: Shader)
+    needs Foreign
+{
+    if shader.is_none() { return }
+    provide Alloc = in_heap(heap_of(gpu.core))
+    asks_beside(gpu.core, Wish {
+        errand: new_errand(),
+        at: Atomic.new(0),
+        device: look(gpu.core).device,
+        vertex: words_for(shader),
+        fragment: "",
+        is_kernel: true,
+        first: shader.key()
+    })
+}
+
+fn prepares_drawing(
+    gpu: Gpu,
+    points: Shader,
+    colors: Shader?,
+    into: [Format],
+    has_depth: bool,
+    shape: Shape,
+    blend: Blend
+)
+    needs Foreign
+{
+    kind_of(shape)
+    if into.len == 0 || into.len > MOST_RESTS + 1 {
+        panic("{into.len} pictures at once are not drawn into")
+    }
+    if colors is Some(_) && into.contains(Deep) { panic("depths are told as `has_depth`") }
+    if points.is_none() { return }
+    var rest = Rest { count: into.len - 1 }
+    for i in 1..into.len { rest.formats[i - 1] = into[i] }
+    provide Alloc = in_heap(heap_of(gpu.core))
+    let fragment = match colors {
+        Some(colors) => {
+            if colors.is_none() { return }
+            colors_fit(colors, into[0], rest, has_depth, blend)
+            words_for(colors, colors.level_from(points))
+        }
+        None => String.new()
+    }
+    asks_beside(gpu.core, Wish {
+        errand: new_errand(),
+        at: Atomic.new(0),
+        device: look(gpu.core).device,
+        vertex: words_for(points),
+        fragment: move fragment,
+        is_kernel: false,
+        first: points.key(),
+        second: if colors is Some(c) { c.key() } else { 0 },
+        format: into[0],
+        blend,
+        has_depth,
+        rest
+    })
 }
 
 fn key_of(shader: (view Shader)?) -> usize {

@@ -1,0 +1,276 @@
+use gpu.vulkan.{Commands, Depth, Format, Gpu, Pass, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Blend, Corner, Group, Pixel, Placed, Scatter, Shape}
+
+struct Seen { at: [f32; 2], from: f32 }
+
+@ordered
+struct Two { first: [f32; 4], second: [f32; 4] }
+
+@ordered
+struct Three { first: [f32; 4], second: u32, third: [f32; 4] }
+
+@shader.vertex
+fn corner(c: Corner, deep: f32) -> Placed<Seen> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    Placed { at: [at.x * 0.8, at.y * 0.7, deep, 1.0], seen: Seen { at, from: deep } }
+}
+
+@shader.vertex
+fn listed(c: Corner, places: [[f32; 2]], deep: f32) -> Placed<Seen> {
+    let at = places[c.vertex]
+    Placed { at: [at.x, at.y, deep, 1.0], seen: Seen { at, from: deep } }
+}
+
+@shader.fragment
+fn one(seen: Seen, by: f32) -> [f32; 4] { [seen.at.x.abs(), by, seen.from, 0.5] }
+
+@shader.fragment
+fn chosen(seen: Seen, colors: [[f32; 4]], at: Pixel) -> [f32; 4] { colors[at.x as usize % 5] }
+
+@shader.fragment
+fn number(seen: Seen, by: u32) -> u32 { by + (seen.at.x > 0.0) as u32 }
+
+@shader.fragment
+fn numbers(seen: Seen, by: u32) -> [u32; 4] { [by, 2, 3, (seen.at.y > 0.0) as u32] }
+
+@shader.fragment
+fn two(seen: Seen, by: f32) -> Two {
+    Two { first: [by, seen.from, 0.0, 0.5], second: [1.0, by, 0.0, 1.0] }
+}
+
+@shader.fragment
+fn three(seen: Seen, by: f32) -> Three {
+    Three { first: [by, seen.from, 0.0, 1.0], second: 7, third: [1.0, by, 0.0, 1.0] }
+}
+
+@shader.kernel(64)
+fn more(at: At, mut here: u32, all: [u32], by: u32) { here += all[at.index as usize] + by }
+
+@shader.kernel(32)
+fn grouped(g: Group<32>, here: Scatter<u32>, all: [u32]) {
+    let sum = g.sum(g.each(|l| all[l.run as usize]))
+    g.run(|l| here.put(l.run, sum))
+}
+
+@shader.kernel(8, 8)
+fn painted(at: shader.Spot, by: f32) -> [f32; 4] { [at.x as f32 * by, at.y as f32 * 0.1, 0.0, 1.0] }
+
+struct Way { shape: Shape, blend: Blend, depth: Depth, culls: bool, has_depth: bool }
+
+const PLACES: [[f32; 2]; 6] = [
+    [-0.9, -0.9],
+    [0.9, -0.9],
+    [-0.9, 0.9],
+    [0.9, 0.9],
+    [0.1, 0.2],
+    [0.3, 0.9]
+]
+
+const COLORS: [[f32; 4]; 5] = [
+    [0.1, 0.2, 0.3, 0.4],
+    [0.9, 0.2, 0.3, 0.4],
+    [0.1, 0.8, 0.3, 0.4],
+    [0.1, 0.2, 0.7, 0.4],
+    [0.5; 4]
+]
+
+fn ways(blended: bool) -> Vec<Way>
+    needs Alloc
+{
+    var all: Vec<Way> = []
+    for shape in [Shape.Triangles, Strip] {
+        for blend in [Blend.Replace, Over, Premultiplied, Add] {
+            if blend != Replace && !blended { continue }
+            for depth in [Depth.Writes, Compares, Ignores] {
+                for culls in [false, true] {
+                    for has_depth in [false, true] {
+                        all.push(Way { shape, blend, depth, culls, has_depth })
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+fn drawn(gpu: Gpu, into: [Format], way: Way, mut sum: u64, paint: fn(mut Pass))
+    needs Foreign, Alloc
+{
+    let pictures: Vec<Texture> = into.iter().map(|f| gpu.texture(8, 8, f)).collect()
+    let depths = gpu.texture(8, 8, Deep)
+    {
+        let all: Vec<view Texture> = pictures.iter().collect()
+        let clear = if into[0] is Number | Numbers { [0.0; 4] } else { [0.2, 0.4, 0.6, 1.0] }
+        var pass = gpu.begin()
+            .draw_all(all, if way.has_depth { Some(depths) } else { None }, Some(clear), Some(0.6))
+        paint(mut pass)
+        pass.end().send()
+    }
+    for p in pictures {
+        for b in gpu.read_texture(p) { sum = (sum ^ b as u64) *% 0x100_0000_01b3 }
+    }
+    for p in move pictures { p.close() }
+    depths.close()
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let prepares = args.at(1) is None
+    let places = gpu.buffer(PLACES)
+    defer places.close()
+    let colors = gpu.buffer(COLORS)
+    defer colors.close()
+    var (sum, count) = (0xcbf2_9ce4_8422_2325u64, 0)
+    for f in [Format.Color, Coverage, Wide, Exact] {
+        let all = ways(f != Exact)
+        if prepares {
+            for w in all {
+                gpu.prepare_paint<corner, one>([f], w.has_depth, w.shape, w.blend, w.depth, w.culls)
+                gpu.prepare_paint<listed, chosen>(
+                    [f],
+                    w.has_depth,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+            }
+            while gpu.preparing() > 0 {}
+        }
+        for w in all {
+            drawn(gpu, [f], w, mut sum, |mut pass| {
+                pass.paint(
+                    corner.with(0.5),
+                    one.with(0.25),
+                    4,
+                    1,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+                pass.paint(
+                    listed.with(places, 0.55),
+                    chosen.with(colors),
+                    6,
+                    1,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+                pass.paint(
+                    corner.with(0.7),
+                    one.with(0.75),
+                    4,
+                    1,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+            })
+            count += 1
+        }
+    }
+    let several = [[Format.Color, Color], [Wide, Coverage], [Exact, Exact], [Coverage, Wide]]
+    for into in several {
+        let all = ways(into[0] != Exact)
+        if prepares {
+            for w in all {
+                gpu.prepare_paint<corner, two>(
+                    into,
+                    w.has_depth,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+            }
+            while gpu.preparing() > 0 {}
+        }
+        for w in all {
+            drawn(gpu, into, w, mut sum, |mut pass| {
+                pass.paint(
+                    corner.with(0.5),
+                    two.with(0.25),
+                    4,
+                    1,
+                    w.shape,
+                    w.blend,
+                    w.depth,
+                    w.culls
+                )
+            })
+            count += 1
+        }
+    }
+    let plain = Way { shape: Strip, blend: Replace, depth: Writes, culls: false, has_depth: true }
+    if prepares {
+        gpu.prepare_paint<corner, three>([Color, Number, Wide], true)
+        gpu.prepare_paint<corner, number>([Number], true)
+        gpu.prepare_paint<corner, numbers>([Numbers], true)
+        for culls in [false, true] {
+            gpu.prepare_depth<corner>(culls: culls)
+            gpu.prepare_depth<listed>(Strip, culls)
+        }
+        gpu.prepare<more>()
+        gpu.prepare<grouped>()
+        gpu.prepare<painted>()
+        while gpu.preparing() > 0 {}
+    }
+    drawn(
+        gpu,
+        [Color, Number, Wide],
+        plain,
+        mut sum,
+        |mut pass| pass.paint(corner.with(0.5), three.with(0.25), 4, shape: Strip)
+    )
+    drawn(
+        gpu,
+        [Number],
+        plain,
+        mut sum,
+        |mut pass| pass.paint(corner.with(0.5), number.with(9), 4, shape: Strip)
+    )
+    drawn(
+        gpu,
+        [Numbers],
+        plain,
+        mut sum,
+        |mut pass| pass.paint(corner.with(0.5), numbers.with(9), 4, shape: Strip)
+    )
+    for culls in [false, true] {
+        let depths = gpu.texture(8, 8, Deep)
+        let picture = gpu.texture(8, 8)
+        var deep = gpu.begin().draw_depth(depths)
+        deep.paint_depth(corner.with(0.3), 4, shape: Strip, culls: culls)
+        deep.paint_depth(listed.with(places, 0.2), 3, culls: culls)
+        deep.end().send()
+        for b in gpu.read_texture(depths) { sum = (sum ^ b as u64) *% 0x100_0000_01b3 }
+        depths.close()
+        picture.close()
+    }
+    let ones = gpu.buffer([1u32; 320])
+    var sums = gpu.buffer([5u32; 320])
+    gpu.run(more.with(mut sums, ones, 2))
+    gpu.run(grouped.times(320, mut sums, ones))
+    var picture = gpu.texture(16, 8, painted: true)
+    gpu.run(painted.with(mut picture, 0.05))
+    var out = [0u32; 320]
+    gpu.read(sums, mut out)
+    for n in out { sum = (sum ^ n as u64) *% 0x100_0000_01b3 }
+    for b in gpu.read_texture(picture) { sum = (sum ^ b as u64) *% 0x100_0000_01b3 }
+    picture.close()
+    sums.close()
+    ones.close()
+    Out.println("{count} ways, {sum:x}")
+}

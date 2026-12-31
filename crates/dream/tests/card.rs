@@ -676,3 +676,124 @@ fn a_run_like_one_before_takes_few_instructions() {
     println!("instructions a run\n{table}");
     assert!(told.iter().all(|t| !t.1), "a run on a graphics card takes more instructions than this test allows\n{table}");
 }
+
+#[cfg(target_os = "linux")]
+struct Told {
+    ended: bool,
+    said: String,
+    own: usize,
+    beside: usize,
+    rest: String,
+}
+
+#[cfg(target_os = "linux")]
+fn made_where(mut program: Command, args: &[&str], told: &[(&str, &str)]) -> Told {
+    let o = program.args(args).env("SHOWS_WHERE", "1").env_remove("SHOWS_WHAT_IS_PASSED").envs(told.iter().copied()).output().unwrap();
+    let wrong = String::from_utf8_lossy(&o.stderr).into_owned();
+    let made = |by: &str| wrong.lines().filter(|l| l.ends_with(by)).count();
+    let (own, beside) = (made(" made by the program"), made(" made beside it"));
+    let rest = wrong.lines().filter(|l| !l.ends_with(" made by the program") && !l.ends_with(" made beside it")).collect::<Vec<_>>().join("\n");
+    Told { ended: o.status.success(), said: String::from_utf8_lossy(&o.stdout).into(), own, beside, rest }
+}
+
+#[cfg(target_os = "linux")]
+fn prepares_beside(host: &str, command: &(dyn Fn(&str) -> Command + Sync)) {
+    let run = |name: &str, args: &[&str], told: &[(&str, &str)]| made_where(command(name), args, told);
+    let alone = run("prepared", &["alone"], &[]);
+    if shared::is_skipped("prepared", &alone.said) {
+        return;
+    }
+    let refused = [("REFUSED_BESIDE", "3"), ("REFUSED_WITH", "-13")];
+    let lost = [("REFUSED_ALWAYS", "1"), ("REFUSED_BESIDE", "1"), ("REFUSED_WITH", "-4")];
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let all = run("prepared", &[], &[]);
+            assert!(all.ended && all.rest.is_empty() && alone.rest.is_empty(), "{host}: {}{}", all.rest, alone.rest);
+            assert_eq!((&all.said, all.own), (&alone.said, 0), "{host}: a draw behind `prepare` makes a pipeline, or draws something else");
+            assert!(alone.own > 80 && alone.beside == 0 && all.beside >= alone.own, "{host}: {} {} {}", alone.own, alone.beside, all.beside);
+            let o = run("prepared", &[], &lost);
+            assert!(!o.ended && o.rest.contains("this graphics card refuses a function made for it"), "{host}: {}{}", o.said, o.rest);
+        });
+        for (seed, told) in [("1", &[][..]), ("2", &[("SLOW_BESIDE", "15")]), ("3", &refused), ("4", &[]), ("5", &[("SLOW_BESIDE", "4")])] {
+            let run = &run;
+            s.spawn(move || {
+                let o = run("prepared_in_any_order", &[seed, "15"], told);
+                let (wrong, most) = o.said.trim().strip_suffix(" at most").and_then(|t| t.rsplit_once(", ")).unwrap_or_else(|| panic!("{host}, seed {seed}: {}{}", o.said, o.rest));
+                assert!(o.ended && o.rest.is_empty() && (host != "vulkan" || wrong.starts_with("0 of ")), "{host}, seed {seed}: {}{}", o.said, o.rest);
+                let twice = if told == refused { o.beside } else { 0 };
+                assert!(o.beside > 0 && o.own + o.beside <= most.parse::<usize>().unwrap() + twice, "{host}, seed {seed}: {} and {} of {most}", o.own, o.beside);
+            });
+        }
+        s.spawn(|| {
+            for (args, own) in [(&[][..], 0), (&["uses"], 1)] {
+                let o = run("prepared_and_left", args, &[("SLOW_BESIDE", "2000")]);
+                assert!(o.ended && o.rest.is_empty(), "{host}: {}", o.rest);
+                assert_eq!(o.said, "4 asked at once: true, used: true, left: true, in all true\n", "{host}");
+                assert!(o.own == own && o.beside <= 3, "{host} {args:?}: {} {}", o.own, o.beside);
+            }
+            let begun = std::time::Instant::now();
+            let o = run("prepared_and_left", &["stops"], &[("SLOW_BESIDE", "20000")]);
+            assert!(o.rest.contains("index out of bounds") && begun.elapsed().as_secs() < 10, "{host}: {}{}", o.said, o.rest);
+        });
+    });
+}
+
+#[cfg(target_os = "linux")]
+const PREPARED: [&str; 3] = ["prepared", "prepared_in_any_order", "prepared_and_left"];
+
+#[test]
+#[cfg(target_os = "linux")]
+fn what_is_prepared_is_made_beside_the_program_and_once() {
+    let from = repository().join("tests/foreign/linux");
+    let dir = folder("card-prepared", &from);
+    if !Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return shared::skipped("where pipelines are made", "there is no `cc`");
+    }
+    let between = dir.join("between");
+    std::fs::create_dir_all(&between).unwrap();
+    good(Command::new("cc").args(["-O1", "-shared", "-fPIC", "-o"]).arg(between.join("libvulkan.so.1")).arg(from.join("vulkan/between.c")).arg("-ldl").output().unwrap(), "between.c");
+    par_map(PREPARED.len(), 3, |i| {
+        let mode: &[&str] = if i == 1 { &[] } else { &["-O"] };
+        good(dream(&dir, &[&["build", "--accept-assume"], mode, &[&format!("{}.dream", PREPARED[i]), "-o", PREPARED[i]]].concat()), PREPARED[i]);
+    });
+    let validates = std::path::Path::new("/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json").exists();
+    prepares_beside("vulkan", &|name| {
+        let mut program = on_a_card(dir.join(name));
+        program.current_dir(&dir).env("LD_LIBRARY_PATH", &between);
+        if validates {
+            program.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation");
+        }
+        program
+    });
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn what_is_prepared_is_made_beside_the_program_with_metal_and_direct3d_too() {
+    for host in ["metal", "direct"] {
+        let Some(card) = StandIn::of(host, "prepared") else { return };
+        par_map(PREPARED.len(), 3, |i| {
+            card.instead(&format!("{}.dream", PREPARED[i]), "gpu.vulkan", &format!("gpu.{host}"));
+            card.build(PREPARED[i], PREPARED[i]);
+        });
+        prepares_beside(host, &|name| card.command(name));
+    }
+}
+
+#[test]
+fn what_paints_and_what_prepares_it_take_the_same_settings() {
+    for backend in ["vulkan", "metal", "direct", "web"] {
+        let text = std::fs::read_to_string(repository().join(format!("packages/gpu/src/gpu/{backend}.dream"))).unwrap();
+        let settings = |name: &str| -> Vec<String> {
+            let from = text.find(&format!("pub fn {name}<")).unwrap_or_else(|| panic!("{backend}: {name}"));
+            let head = &text[from..][..text[from..].find("needs").unwrap()];
+            let head = &head[head.find('(').unwrap() + 1..head.rfind(')').unwrap()];
+            head.split(',').map(|p| p.trim().to_owned()).filter(|p| p.contains(" = ") && !p.starts_with("copies")).collect()
+        };
+        for (paints, prepares) in [("paint", "prepare_paint"), ("paint_meshes", "prepare_paint"), ("paint_depth", "prepare_depth"), ("paint_depth_meshes", "prepare_depth")] {
+            let taken = settings(prepares);
+            let left: Vec<_> = settings(paints).into_iter().filter(|p| !taken.contains(p)).collect();
+            assert!(!taken.is_empty() && left.is_empty(), "{backend}: `{paints}` takes {left:?}, `{prepares}` does not: {taken:?}");
+        }
+    }
+}

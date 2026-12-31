@@ -7,8 +7,8 @@ use std.intrinsics.{
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.{Plain, Wordwise}
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, RunShape,
-    Shader, Shown, Started, WORDS_OF_DRAW, has_near
+    Canvas, ColorProgram, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place,
+    PointProgram, Points, Run, RunProgram, RunShape, Shader, Shown, Started, WORDS_OF_DRAW, has_near
 }
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
@@ -38,6 +38,7 @@ foreign "dream"
     fn gpu_picture(width: u32, height: u32, format: u32, painted: i32) -> i32
     fn gpu_read_picture(texture: i32, ticket: u32)
     fn gpu_take_picture(copy: i32, at: ptr<u8>, row: usize, height: usize)
+    fn gpu_prepare(at: ptr<u32>, count: usize) -> u32
     fn gpu_wait(behind: u32, ticket: u32)
     fn gpu_drop(object: i32)
 }
@@ -155,6 +156,9 @@ pub service Gpu {
 
     @internal
     fn begin_in(colors: [i32], depth: i32, clear: [f64; 4], how: u32)
+
+    @internal
+    fn prepare(wish: [u32]) -> u32
 
     @internal
     fn paint_told(
@@ -544,6 +548,8 @@ impl Gpu for PageGpu {
             self.paints(points, colors, [how, 0, count, indices as u32, draws as u32])
         }
     }
+
+    fn prepare(self, wish: [u32]) -> u32 { gpu_prepare(slice_ptr(wish), wish.len) }
 }
 
 pub struct FakeGpu {
@@ -623,6 +629,8 @@ impl Gpu for FakeGpu {
     ) {
         self.drawn += count as usize
     }
+
+    fn prepare(self, wish: [u32]) -> u32 { 0 }
 }
 
 const INDEX: u32 = 16
@@ -754,13 +762,18 @@ const CANVAS: usize = 32
 const PLACES: usize = 34
 const IS_GIVEN: usize = 35
 
-fn ask(mut all: [u32; ASKED], shader: Shader, places: [Place; 8], given: usize, bytes: usize) {
+@inline
+fn name_shader(mut all: [u32; ASKED], shader: Shader) {
     all[0] = slice_ptr(shader.code).address() as u32
     all[1] = shader.code.len as u32
     all[2] = slice_ptr(shader.facts).address() as u32
     let troubles = str_bytes(shader.troubles)
     all[3] = slice_ptr(troubles).address() as u32
     all[4] = troubles.len as u32
+}
+
+fn ask(mut all: [u32; ASKED], shader: Shader, places: [Place; 8], given: usize, bytes: usize) {
+    name_shader(mut all, shader)
     all[5] = given as u32
     all[6] = shader.bytes_read(bytes) as u32
     all[PLACES] = shader.takes() as u32
@@ -1262,6 +1275,95 @@ pub struct DrawPass {
 pub struct ComputePass {
     has_pipeline: bool
     what: [u32; ASKED] = [0; ASKED]
+}
+
+struct On { first: u32, rest: u32 = 0, deepness: u32 = 0 }
+
+const ON_CANVAS: u32 = 10
+const ON_NOTHING: u32 = 9
+const NOT_PAINTED: u32 = 255
+
+impl On {
+    fn of(into: [Format], samples: u32, has_depth: bool) -> On {
+        if into.len > MOST_TARGETS {
+            panic("{into.len} pictures at once are not what a graphics card draws into")
+        }
+        if into.len == 0 { return On { first: ON_CANVAS, deepness: has_depth as u32 } }
+        if samples != 1 { panic("a picture has one color for each pixel, the page may have more") }
+        var on = On { first: into[0].number() + 1, deepness: has_depth as u32 * 2 }
+        for f in into[1..] { on.rest = on.rest * 8 + f.number() + 1 }
+        on
+    }
+}
+
+fn of_formats(into: [Format], ask: fn(Format) -> bool) -> u32 {
+    var bits = 0u32
+    for i in 0..into.len { bits |= (ask(into[i]) as u32) << i as u32 }
+    bits
+}
+
+fn asks_for(shader: Shader) -> [u32; 5] {
+    var all = [0u32; ASKED]
+    name_shader(mut all, shader)
+    [all[0], all[1], all[2], all[3], all[4]]
+}
+
+pub fn prepare<K: RunProgram>(into: Format = Color)
+    needs Gpu
+{
+    for made in K.programs() {
+        let shader = made()
+        if shader.is_none() { continue }
+        let on = if K.paints() { into.number() } else { NOT_PAINTED }
+        for whole in 0..2u32 {
+            if whole == 1 && K.paints() { continue }
+            _ = Gpu.prepare([..asks_for(shader), whole, on])
+        }
+    }
+}
+
+pub fn prepare_paint<P: PointProgram, C: ColorProgram<P.Seen>>(
+    into: [Format] = [],
+    samples: u32 = 1,
+    has_depth: bool = false,
+    shape: Shape = Triangles,
+    blend: Blend = Replace,
+    depth: Depth = Writes,
+    culls: bool = false
+)
+    needs Gpu
+{
+    if into.contains(Deep) { panic("depths are drawn with `draw_depth`") }
+    let (count, on) = (max(into.len, 1), On.of(into, samples, has_depth))
+    let whole = of_formats(into, |f| f.is_whole())
+    let mixed = if into.len == 0 { 1 } else { of_formats(into, |f| f.is_blended()) }
+    let how = look_of(shape, blend, culls, depth)
+    let drawing = [how, samples, on.first, on.rest, on.deepness]
+    for points in P.programs() {
+        for colors in C.programs() {
+            let (seen, painted) = (points(), colors())
+            if seen.is_none() || painted.is_none() { continue }
+            painted.check_targets(count, whole, mixed, has_depth, blend)
+            _ = Gpu.prepare([..asks_for(seen), ..asks_for(painted), ..drawing])
+        }
+    }
+}
+
+pub fn prepare_depth<P: PointProgram>(shape: Shape = Triangles, culls: bool = false)
+    needs Gpu
+{
+    let how = look_of(shape, Replace, culls, Writes)
+    for points in P.programs() {
+        let seen = points()
+        if seen.is_none() { continue }
+        _ = Gpu.prepare([..asks_for(seen), ..[0u32; 5], how, 1, ON_NOTHING, 0, 2])
+    }
+}
+
+pub fn preparing() -> usize
+    needs Gpu
+{
+    Gpu.prepare([]) as usize
 }
 
 fn look_of(shape: Shape, blend: Blend, culls: bool, depth: Depth) -> u32 {

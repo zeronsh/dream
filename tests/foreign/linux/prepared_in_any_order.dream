@@ -1,0 +1,120 @@
+use gpu.vulkan.{Gpu, Texture}
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Blend, Corner, Placed}
+
+@shader.vertex
+fn corner(c: Corner, wide: f32) -> Placed<f32> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    Placed { at: [at.x * wide, at.y, 0.0, 1.0], seen: 0.5 }
+}
+
+@shader.fragment
+fn one(half: f32, by: f32) -> [f32; 4] { [by, half, 0.0, 1.0] }
+
+@shader.fragment
+fn other(half: f32, by: f32) -> [f32; 4] { [half, by, 1.0, 1.0] }
+
+@shader.kernel(64)
+fn more(at: At, mut here: u32, by: u32) { here += by }
+
+@shader.kernel(64)
+fn times(at: At, mut here: u32, by: u32) { here *= by }
+
+struct Dice { at: u64 }
+
+impl Dice {
+    fn to(mut self, limit: u64) -> u64 {
+        self.at ^= self.at << 13
+        self.at ^= self.at >> 7
+        self.at ^= self.at << 17
+        self.at % limit
+    }
+}
+
+const BLENDS: [Blend; 4] = [Replace, Over, Premultiplied, Add]
+
+fn prepares(gpu: Gpu, what: u64)
+    needs Foreign
+{
+    let blend = BLENDS[(what / 2 % 4) as usize]
+    match what {
+        0..8 => if what % 2 == 0 {
+            gpu.prepare_paint<corner, one>(blend: blend)
+        } else {
+            gpu.prepare_paint<corner, other>(blend: blend)
+        }
+        8 => gpu.prepare<more>()
+        _ => gpu.prepare<times>()
+    }
+}
+
+fn is_right(gpu: Gpu, picture: Texture, what: u64) -> bool
+    needs Foreign, Alloc
+{
+    let blend = BLENDS[(what / 2 % 4) as usize]
+    if what >= 8 {
+        var some = gpu.buffer([3u32; 100])
+        defer some.close()
+        if what == 8 { gpu.run(more.with(mut some, 4)) } else { gpu.run(times.with(mut some, 4)) }
+        var seen = [0u32; 100]
+        gpu.read(some, mut seen)
+        return seen == [if what == 8 { 7 } else { 12 }; 100]
+    }
+    var pass = gpu.begin().draw(picture, Some([0.0, 0.0, 0.0, 1.0]))
+    if what % 2 == 0 {
+        pass.paint(corner.with(1.0), one.with(1.0), 4, shape: Strip, blend: blend)
+    } else {
+        pass.paint(corner.with(1.0), other.with(1.0), 4, shape: Strip, blend: blend)
+    }
+    pass.end().send()
+    let bytes = gpu.read_texture(picture)
+    let green = if what % 2 == 0 {
+        bytes[1] / 2 == 64 || bytes[1] / 2 == 63
+    } else {
+        bytes[1] == 255
+    }
+    let (blue, red) = if what % 2 == 0 { (0u8, 255u8) } else { (255u8, bytes[2]) }
+    green &&
+        [bytes[0], bytes[2]] == [blue, red] &&
+        bytes.iter().enumerate().all(|(i, b)| b == bytes[i % 4])
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let seed = if args.at(1) is Some(a) { a.to_u64() else { 1 } } else { 1 }
+    let turns = if args.at(2) is Some(a) { a.to_u64() else { 40 } } else { 40 }
+    var (dice, count, wrong) = (Dice { at: seed *% 0x9E37_79B9_7F4A_7C15 | 1 }, 0u32, 0u32)
+    var most = 0u32
+    for _ in 0..turns {
+        var asked = 0u32
+        let gpu = Gpu.open() else {
+            Out.println("skipped: this machine has no GPU")
+            return
+        }
+        let picture = gpu.texture(4, 4)
+        for _ in 0..dice.to(24) {
+            let what = dice.to(10)
+            let how = dice.to(8)
+            if how < 7 { asked |= 1 << what as u32 }
+            match how {
+                0..4 => prepares(gpu, what)
+                4..7 => {
+                    count += 1
+                    if !is_right(gpu, picture, what) { wrong += 1 }
+                }
+                _ => while gpu.preparing() > 0 {}
+            }
+        }
+        most += asked.count_ones()
+        if dice.to(2) == 0 {
+            gpu.close()
+            picture.close()
+        } else {
+            picture.close()
+            gpu.close()
+        }
+    }
+    Out.println("{wrong} of {count} are wrong, {most} at most")
+}

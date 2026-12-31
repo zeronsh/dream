@@ -1,0 +1,208 @@
+use gpu.web.{Buffer, Depth, DrawPass, Format, Gpu, GpuError, Target, Texture}
+use gpu.web.{
+    compute, draw_all, draw_depth, prepare, prepare_depth, prepare_paint, preparing, render, wait
+}
+use std.shader
+use std.shader.{At, Blend, Corner, Group, Placed, Scatter, Shape}
+
+struct Seen { at: [f32; 2], from: f32 }
+
+@ordered
+struct Three { first: [f32; 4], second: u32, third: [f32; 4] }
+
+@shader.vertex
+fn corner(c: Corner, deep: f32) -> Placed<Seen> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    Placed { at: [at.x * 0.8, at.y * 0.7, deep, 1.0], seen: Seen { at, from: deep } }
+}
+
+@shader.vertex
+fn listed(c: Corner, places: [[f32; 2]], deep: f32) -> Placed<Seen> {
+    let at = places[c.vertex]
+    Placed { at: [at.x, at.y, deep, 1.0], seen: Seen { at, from: deep } }
+}
+
+@shader.fragment
+fn one(seen: Seen, by: f32) -> [f32; 4] { [seen.at.x.abs(), by, seen.from, 0.5] }
+
+@shader.fragment
+fn number(seen: Seen, by: u32) -> u32 { by + (seen.at.x > 0.0) as u32 }
+
+@shader.fragment
+fn three(seen: Seen, by: f32) -> Three {
+    Three { first: [by, seen.from, 0.0, 1.0], second: 7, third: [1.0, by, 0.0, 1.0] }
+}
+
+@shader.kernel(64)
+fn more(at: At, mut here: u32, all: [u32], by: u32) { here += all[at.index as usize] + by }
+
+@shader.kernel(32)
+fn grouped(g: Group<32>, here: Scatter<u32>, all: [u32]) {
+    let sum = g.sum(g.each(|l| all[l.run as usize]))
+    g.run(|l| here.put(l.run, sum))
+}
+
+@shader.kernel(8, 8)
+fn painted(at: shader.Spot, by: f32) -> [f32; 4] { [at.x as f32 * by, at.y as f32 * 0.1, 0.0, 1.0] }
+
+struct Way { shape: Shape, blend: Blend, depth: Depth, culls: bool, has_depth: bool }
+
+const PLACES: [[f32; 2]; 6] = [
+    [-0.9, -0.9],
+    [0.9, -0.9],
+    [-0.9, 0.9],
+    [0.9, 0.9],
+    [0.1, 0.2],
+    [0.3, 0.9]
+]
+
+fn ways() -> Vec<Way>
+    needs Alloc
+{
+    var all: Vec<Way> = []
+    for shape in [Shape.Triangles, Strip, Lines, Points] {
+        for blend in [Blend.Replace, Over, Premultiplied, Add] {
+            for depth in [Depth.Writes, Compares, Ignores] {
+                for culls in [false, true] {
+                    for has_depth in [false, true] {
+                        all.push(Way { shape, blend, depth, culls, has_depth })
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+fn summed(mut sum: u64, picture: Texture)
+    needs Gpu, Io, Alloc
+    fails GpuError
+{
+    for b in picture.read()? { sum = (sum ^ b as u64) *% 0x100_0000_01b3 }
+}
+
+fn drawn(into: [Format], has_depth: bool, mut sum: u64, paint: fn(mut DrawPass))
+    needs Gpu, Io, Alloc
+    fails GpuError
+{
+    let pictures: Vec<Texture> = into.iter().map(|f| Texture.new(8, 8, f)).collect()
+    let depths = Texture.new(8, 8, Deep)
+    {
+        let all: Vec<view Texture> = pictures.iter().collect()
+        let clear = if into[0] is Number { [0.0; 4] } else { [0.2, 0.4, 0.6, 1.0] }
+        draw_all(
+            all,
+            if has_depth { Some(depths) } else { None },
+            Some(clear),
+            false,
+            |mut pass| paint(mut pass)
+        )
+    }
+    defer depths.destroy()
+    defer for p in move pictures { p.destroy() }
+    for p in pictures { summed(mut sum, p)? }
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out, Clock
+    fails GpuError
+{
+    Gpu.open()?
+    let all = ways()
+    for w in all {
+        prepare_paint<corner, one>([Color], 1, w.has_depth, w.shape, w.blend, w.depth, w.culls)
+        prepare_paint<corner, one>([Color], 1, w.has_depth, w.shape, w.blend, w.depth, w.culls)
+    }
+    for f in [Format.Coverage, Wide, Exact] { prepare_paint<listed, one>([f], has_depth: true) }
+    prepare_paint<corner, three>([Color, Number, Wide], has_depth: true, shape: Strip)
+    prepare_paint<corner, number>([Number])
+    for samples in [1u32, 4] {
+        for has_depth in [false, true] {
+            prepare_paint<corner, one>([], samples, has_depth, blend: Over)
+        }
+    }
+    for culls in [false, true] {
+        prepare_depth<corner>(culls: culls)
+        prepare_depth<listed>(Strip, culls)
+    }
+    prepare<more>()
+    prepare<grouped>()
+    prepare<painted>()
+    prepare<painted>(Wide)
+    let begun = preparing()
+    let from = Clock.now()
+    while preparing() > 0 && Clock.now().since(from).as_secs() < 600 { wait()? }
+    let left = preparing()
+    Out.println("prepared {begun > 200}, {left} left")
+
+    let places = Buffer.storage(PLACES)
+    defer places.destroy()
+    var sum = 0xcbf2_9ce4_8422_2325u64
+    for w in all {
+        drawn([Color], w.has_depth, mut sum, |mut pass| {
+            for deep in [0.5f32, 0.7] {
+                pass.paint(
+                    corner.with(deep),
+                    one.with(0.25),
+                    4,
+                    1,
+                    w.shape,
+                    w.blend,
+                    w.culls,
+                    w.depth
+                )
+            }
+        })?
+    }
+    for f in [Format.Coverage, Wide, Exact] {
+        drawn(
+            [f],
+            true,
+            mut sum,
+            |mut pass| pass.paint(listed.with(places, 0.5), one.with(0.5), 6)
+        )?
+    }
+    drawn([Color, Number, Wide], true, mut sum, |mut pass| {
+        pass.paint(corner.with(0.5), three.with(0.25), 4, shape: Strip)
+    })?
+    drawn([Number], false, mut sum, |mut pass| pass.paint(corner.with(0.5), number.with(9), 3))?
+    for samples in [1u32, 4] {
+        for has_depth in [false, true] {
+            render(Target { samples, depth: has_depth }, |mut pass| {
+                pass.paint(corner.with(0.5), one.with(0.25), 3, blend: Over)
+            })
+        }
+    }
+    for culls in [false, true] {
+        let depths = Texture.new(8, 8, Deep)
+        defer depths.destroy()
+        draw_depth(depths, |mut pass| {
+            pass.paint_depth(corner.with(0.3), 3, culls: culls)
+            pass.paint_depth(listed.with(places, 0.2), 4, shape: Strip, culls: culls)
+        })
+        summed(mut sum, depths)?
+    }
+    let ones = Buffer.storage([1u32; 320])
+    defer ones.destroy()
+    var sums = Buffer.storage([5u32; 320])
+    defer sums.destroy()
+    var few = Buffer.storage([5u32; 9])
+    defer few.destroy()
+    compute(|mut pass| {
+        pass.run(more.with(mut sums, ones, 2))
+        pass.run(more.with(mut few, ones, 3))
+        pass.run(grouped.times(320, mut sums, ones))
+    })
+    for f in [Format.Color, Wide] {
+        var picture = Texture.new(16, 8, f, painted: true)
+        defer picture.destroy()
+        compute(|mut pass| pass.run(painted.with(mut picture, 0.05)))
+        summed(mut sum, picture)?
+    }
+    var out = [0u32; 320]
+    sums.read(mut out)?
+    for n in out { sum = (sum ^ n as u64) *% 0x100_0000_01b3 }
+    few.read(mut out[..9])?
+    for n in out[..9] { sum = (sum ^ n as u64) *% 0x100_0000_01b3 }
+    Out.println("sum {sum:x}")
+}

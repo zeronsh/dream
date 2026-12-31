@@ -1949,6 +1949,9 @@ impl Shader {
     }
 
     @raw
+    pub fn is_none(self) -> bool { self.code.len == 0 }
+
+    @raw
     pub fn key(self) -> usize { slice_ptr(self.code).address() }
 
     @raw
@@ -2032,6 +2035,21 @@ pub trait Shown {
 
     @raw
     fn size_on_card(self) -> [u32; 2]
+}
+
+pub trait RunProgram {
+    fn paints() -> bool
+    fn programs() -> [static fn() -> Shader; 2]
+}
+
+pub trait PointProgram {
+    type Seen
+
+    fn programs() -> [static fn() -> Shader; 2]
+}
+
+pub trait ColorProgram<S> {
+    fn programs() -> [static fn() -> Shader; 2]
 }
 
 pub trait RunShape: Copy {
@@ -2867,6 +2885,17 @@ pub macro kernel(args: Tokens, item: Item) -> Item
             }
         }
         pub struct $thing {}
+        impl RunProgram for $thing {
+            fn programs() -> [static fn() -> OwnShader; 2] {
+                $if is_grouped {
+                    let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
+                    let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
+                    if runs_near(near, least, $(Code.int(group as i64))) { return [Self.near, Self.near_otherwise] }
+                }
+                [Self.code, Self.otherwise]
+            }
+            fn paints() -> bool { false }
+        }
         impl $thing {
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
@@ -2965,6 +2994,10 @@ comptime fn painter(args: Tokens, item: Item) -> Item
             paint_at(canvas, column, row, $(Code.ident(item.name))($(passed.join(", "))))
         }
         pub struct $thing {}
+        impl RunProgram for $thing {
+            fn programs() -> [static fn() -> OwnShader; 2] { [Self.code, Self.otherwise] }
+            fn paints() -> bool { true }
+        }
         impl $thing {
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "kernel", group, "code", "facts")) }
@@ -3013,6 +3046,10 @@ pub macro vertex(args: Tokens, item: Item) -> Item
             put(to, $(Code.ident(item.name))($(passed.join(", "))))
         }
         pub struct $thing {}
+        impl PointProgram for $thing {
+            type Seen = $seen
+            fn programs() -> [static fn() -> OwnShader; 2] { [Self.code, Self.otherwise] }
+        }
         impl $thing {
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "vertex", 1, "code", "facts")) }
@@ -3069,6 +3106,9 @@ pub macro fragment(args: Tokens, item: Item) -> Item
             $by($(Code.ident(item.name))($(passed.join(", "))), to)
         }
         pub struct $thing {}
+        impl ColorProgram<$seen> for $thing {
+            fn programs() -> [static fn() -> OwnShader; 2] { [Self.code, Self.otherwise] }
+        }
         impl $thing {
             @noinline
             pub fn code() -> OwnShader { $(made(glue, "fragment", 1, "code", "facts")) }

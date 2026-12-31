@@ -1,0 +1,52 @@
+use gpu.vulkan.Gpu
+use std.c.Foreign
+use std.shader
+use std.shader.At
+
+const EACH: usize = 12
+
+@shader.kernel(64)
+fn first(at: At, mut here: u32) { here += 1 }
+
+@shader.kernel(64)
+fn second(at: At, mut here: u32) { here += 2 }
+
+@shader.kernel(64)
+fn third(at: At, mut here: u32) { here += 3 }
+
+@shader.kernel(64)
+fn fourth(at: At, mut here: u32) { here += 4 }
+
+fn prepares(gpu: Gpu)
+    needs Foreign
+{
+    gpu.prepare<first>()
+    gpu.prepare<second>()
+    gpu.prepare<third>()
+    gpu.prepare<fourth>()
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc, Clock
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    let begun = Clock.now()
+    prepares(gpu)
+    prepares(gpu)
+    let asked = Clock.now()
+    let count = gpu.preparing()
+    if args.at(1) == Some("stops") {
+        let nothing: [u32] = []
+        Out.println("{nothing[count]}")
+    }
+    var some = gpu.buffer([1u32; EACH])
+    if args.at(1) == Some("uses") { gpu.run(fourth.with(mut some)) }
+    let used = Clock.now()
+    some.close()
+    gpu.close()
+    let (all, last) = (Clock.now() - begun, Clock.now() - used)
+    Out.println("{count} asked at once: {(asked - begun).as_millis() < 1500}, used: {(used - begun).as_millis() < 1500}, left: {last.as_millis() < 3000}, in all {all.as_millis() < 3500}")
+}

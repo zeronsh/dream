@@ -263,14 +263,36 @@ const gpu = d => {
     made.is_watched = true
     watched.push(made)
   }
-  const kernel_of = at => {
-    const { u32 } = d.see(), whole = u32[at - 3], code = whole ? -u32[at] : u32[at]
-    const on = u32[at - 2] === 0 ? NONE : d.objects[u32[at - 1]].kind_here, all = on === NONE ? kernels : kernels_on[on]
+  const beside = { is_on: false, begun: new Set(), left: 0 }
+  const begins_beside = (key, make) => {
+    if (beside.begun.has(key)) return
+    beside.begun.add(key)
+    beside.is_on = true
+    device.pushErrorScope("validation")
+    try {
+      make()
+    } finally {
+      device.popErrorScope().catch(() => {})
+      beside.is_on = false
+    }
+  }
+  const comes = async (all, key, made, making) => {
+    beside.left++
+    try {
+      made.pipeline = await making
+      if (!all.has(key)) all.set(key, made)
+    } catch {}
+    beside.left--
+  }
+  const kernel_of = (at, whole, on) => {
+    const { u32 } = d.see(), code = whole ? -u32[at] : u32[at], all = on === NONE ? kernels : kernels_on[on]
     const known = all.get(code)
     if (known) return known
     const paints = on === NONE ? "" : FORMATS[on], readers = [0, 0, 0], made = laid_out(entries(at, 0, 4, readers), [facts_at(at)], readers, paints)
-    made.pipeline = device.createComputePipeline({ layout: made.whole, compute: { module: translated(at, paints), entryPoint: "main", constants: { whole } } })
+    const plan = { layout: made.whole, compute: { module: translated(at, paints), entryPoint: "main", constants: { whole } } }
     watch(made, at)
+    if (ASKED.gpu_prepare) if (beside.is_on) return comes(all, code, made, device.createComputePipelineAsync(plan))
+    made.pipeline = device.createComputePipeline(plan)
     all.set(code, made)
     return made
   }
@@ -296,15 +318,17 @@ const gpu = d => {
     const readers = [0, 0, 0], all_of = entries(at, 0, 1, readers)
     if (colors) all_of.push(...entries(by, 1, 2, readers))
     const made = laid_out(all_of, colors ? [points, colors] : [points], readers)
-    made.pipeline = device.createRenderPipeline({
+    const plan = {
       layout: made.whole,
       vertex: { module: translated(at), entryPoint: "main" },
       fragment: colors ? { module: translated(by), entryPoint: "main", targets: formats_of(drawing).map(format => ({ format, blend: UNMIXED.has(format) ? undefined : BLENDS[how >> 2 & 3] })) } : undefined,
       primitive: { topology: SHAPES[how & 3], cullMode: how >> 4 & 1 ? "back" : "none" },
       multisample: { count: samples },
       depthStencil: deepness > 0 ? { format: DEEPNESS[deepness], depthWriteEnabled: mode === 0, depthCompare: mode === 2 ? "always" : "less" } : undefined,
-    })
+    }
     watch(made, colors ? by : at)
+    if (ASKED.gpu_prepare) if (beside.is_on) return comes(kinds, wide, made, device.createRenderPipelineAsync(plan))
+    made.pipeline = device.createRenderPipeline(plan)
     kinds.set(wide, made)
     return made
   }
@@ -429,13 +453,14 @@ const gpu = d => {
     pass = null
     return recorded()
   }
+  const number_of = film => (film.deepness << 7 | film.samples << 9 | film.drawn_on << 13) + film.all_beside * 2 ** 17
   const begins = (films, i, is_known, make) => {
     let film = films[i]
     if (!film?.calls) film = films[i] = { age: 0, calls: [], count: 0, repeats: 0, bundle: null, on: 0, samples: 1, drawn_on: 0, all_beside: 0, deepness: 0, picture: null }
     if (!is_known) {
       film.age = age
       make(film, i)
-      film.on = (film.deepness << 7 | film.samples << 9 | film.drawn_on << 13) + film.all_beside * 2 ** 17
+      film.on = number_of(film)
     }
     drawing = film
     current = null
@@ -478,7 +503,7 @@ const gpu = d => {
     return { age, holds: held.splice(0), on: drawing.on, made, group, first: offsets[0], second: offsets[1], vertices: u32[i + 2], copies: u32[i + 3], indices: is_told ? d.objects[u32[i + 4]] : null, draws: is_told ? d.objects[u32[i + 5]] : null }
   }
   const ran = i => {
-    const made = kernel_of(i + 6), group = give(made, i + 6, 0)
+    const { u32 } = d.see(), made = kernel_of(i + 6, u32[i + 3], u32[i + 4] === 0 ? NONE : d.objects[u32[i + 5]].kind_here), group = give(made, i + 6, 0)
     return { age, holds: held.splice(0), on: 0, made, group, first: offsets[0], second: 0 }
   }
   const step_of_pipeline = (kind, [a, b, c, e]) => {
@@ -793,6 +818,22 @@ const gpu = d => {
       const buffer = d.take(copy), from = new Uint8Array(buffer.getMappedRange()), each = from.length / height, to = d.bytes(at, row * height)
       for (let y = 0; y < height; y++) to.set(from.subarray(y * each, y * each + row), y * row)
       buffer.destroy()
+    },
+    gpu_prepare(from, count) {
+      const at = from >>> 2, by = at + 5, was = drawing, { u32 } = d.see()
+      ready()
+      if (count === 7) begins_beside([u32[at], u32[at + 5], u32[at + 6]].join(), () => kernel_of(at, u32[at + 5], u32[at + 6]))
+      else if (count > 0) {
+        const [how, samples, drawn_on, all_beside, deepness] = u32.slice(at + 10, at + 15)
+        drawing = { samples, drawn_on, all_beside, deepness }
+        drawing.on = number_of(drawing)
+        try {
+          begins_beside([u32[at], u32[by], how, drawing.on].join(), () => painter_of(at, u32[by] === 0 ? 0 : by, how))
+        } finally {
+          drawing = was
+        }
+      }
+      return beside.left
     },
     gpu_wait(behind, ticket) {
       if (behind === 0) {

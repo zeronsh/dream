@@ -1,0 +1,146 @@
+@trusted
+@small
+
+use gpu.places.{changed, seen}
+use std.intrinsics.{align_of, fn_addr, size_of}
+use std.sync.Atomic
+use std.thread.start_thread
+
+const WAITS: u32 = 0
+const IN_WORK: u32 = 1
+const DONE: u32 = 2
+const ENDS: u32 = 1 << 31
+
+@internal
+pub const MOST_HELPERS: usize = 3
+
+@internal
+pub struct Errand { state: Atomic<u32>, next: Atomic<usize> }
+
+@internal
+pub struct Helper {
+    given: Atomic<u32>
+    there: Atomic<u32>
+    first: Atomic<usize>
+    last: usize = 0
+    run: static fn(usize)
+}
+
+@internal
+pub fn new_errand() -> Errand
+    needs Alloc
+{
+    Errand { state: Atomic.new(WAITS), next: Atomic.new(0) }
+}
+
+@internal
+pub fn helper_for(run: static fn(usize)) -> Helper
+    needs Alloc
+{
+    Helper { given: Atomic.new(0), there: Atomic.new(0), first: Atomic.new(0), run }
+}
+
+@internal
+pub fn starts(at: usize, how_many: usize) -> bool {
+    let there = seen<Helper>(at).there
+    for _ in 0..how_many {
+        there.add(1)
+        if !start_thread(fn_addr(help), at) {
+            there.sub(1)
+            break
+        }
+    }
+    there.load() != 0
+}
+
+fn help(at: usize) {
+    let (given, there) = (seen<Helper>(at).given, seen<Helper>(at).there)
+    var (count, last) = (0u32, 0usize)
+    loop {
+        let now = given.load()
+        if now & ENDS != 0 { break }
+        if now == count {
+            given.wait(now)
+            continue
+        }
+        count += 1
+        last = if last == 0 { first_errand(at) } else { next_errand(last) }
+        if begins_errand(last) {
+            (seen<Helper>(at).run)(last)
+            ends_errand(last)
+        }
+    }
+    there.sub(1)
+    there.wake()
+}
+
+@internal
+pub fn begins_errand(at: usize) -> bool { seen<Errand>(at).state.replace(WAITS, IN_WORK) }
+
+@internal
+pub fn ends_errand(at: usize) {
+    let state = seen<Errand>(at).state
+    state.store(DONE)
+    state.wake()
+}
+
+@internal
+pub fn has_ended(at: usize) -> bool { seen<Errand>(at).state.load() == DONE }
+
+@internal
+pub fn awaits_errand(at: usize) { while !has_ended(at) { seen<Errand>(at).state.wait(IN_WORK) } }
+
+@internal
+pub fn gives_errand(to: usize, at: usize) {
+    let (helper, last) = (seen<Helper>(to), seen<Helper>(to).last)
+    (if last == 0 { helper.first } else { seen<Errand>(last).next }).store(at)
+    changed<Helper, ()>(to, |mut h| h.last = at)
+    seen<Helper>(to).given.add(1)
+    seen<Helper>(to).given.wake()
+}
+
+@internal
+pub fn first_errand(of: usize) -> usize { if of == 0 { 0 } else { seen<Helper>(of).first.load() } }
+
+@internal
+pub fn next_errand(at: usize) -> usize { seen<Errand>(at).next.load() }
+
+@internal
+pub fn left_of(of: usize) -> usize {
+    var (count, at) = (0usize, first_errand(of))
+    while at != 0 {
+        if !has_ended(at) { count += 1 }
+        at = next_errand(at)
+    }
+    count
+}
+
+@internal
+pub fn sends_away(of: usize) {
+    seen<Helper>(of).given.or(ENDS)
+    for _ in 0..MOST_HELPERS { seen<Helper>(of).given.wake() }
+    var at = first_errand(of)
+    while at != 0 {
+        if begins_errand(at) { ends_errand(at) }
+        at = next_errand(at)
+    }
+}
+
+@internal
+pub fn waits_until_gone(of: usize) {
+    let there = seen<Helper>(of).there
+    loop {
+        let now = there.load()
+        if now == 0 { return }
+        there.wait(now)
+    }
+}
+
+@internal
+pub fn kept_for_good<T>(move thing: T) -> usize
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move thing)
+    at.address()
+}

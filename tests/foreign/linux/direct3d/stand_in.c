@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <unistd.h>
+#include "../beside.h"
 typedef uint64_t u64; typedef uint32_t u32; typedef size_t N;
 enum { DEVICE, QUEUE, ALLOCATOR, LIST, FENCE, HEAP, RESOURCE, ROOT, PIPE, BLOB, FACTORY, ADAPTER, SIGNATURE, CHAIN, HANDLE, KINDS };
 enum { VALUES = 2, TYPED = 3, RAW = 4, ROWS = 5, W_TYPED = 6, W_RAW = 7, W_ROWS = 8 };
@@ -29,7 +30,7 @@ static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >>
 static u64 words(const void *from, N len) { const uint8_t *p = from; u64 h = 7; for (N i = 0; i + 4 <= len; i += 4) { u32 w; memcpy(&w, p + i, 4); if (w) h = mix(mix(h, i), w); } return h; }
 static long alive[KINDS];
 __attribute__((destructor)) static void all_is_given_back(void) { for (int i = 0; i < KINDS; i++) if (alive[i]) { fprintf(stderr, "direct3d: %ld things of kind %d are never given back\n", alive[i], i); fflush(NULL); _exit(3); } }
-static Obj *obj(int kind) { alive[kind]++; Obj *o = calloc(1, sizeof *o); o->run = tables[kind]; o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
+static Obj *obj(int kind) { __atomic_add_fetch(&alive[kind], 1, __ATOMIC_SEQ_CST); Obj *o = calloc(1, sizeof *o); o->run = tables[kind]; o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
 static Obj *lies_at(u64 at) { for (N i = everything; i-- > 0;) if (at >= (u64)all[i]->at && at < (u64)all[i]->at + all[i]->len) return all[i]; FAIL("nothing lies at %lx", (long)at); }
 static u32 drop(Obj *o) {
   if (--o->refs > 0) return (u32)o->refs;
@@ -126,8 +127,8 @@ typedef struct { const uint8_t *at; N bytes; } Code;
 typedef struct { Obj *root; Code vertex, pixel; u64 unused[6], outputs[4]; uint8_t looks[428]; u64 inputs; u32 input_count, gap, more[14]; } Drawing;
 typedef struct { Obj *root; Code code; } Working;
 static void passed(Code c) { FILE *f = c.bytes && getenv("SHOWS_WHAT_IS_PASSED") ? fopen("passed", "ab") : NULL; if (f) { fwrite(c.at, 1, c.bytes, f); fclose(f); } }
-static int d_drawn(Obj *d, Drawing *p, void *id, Obj **o) { Obj *m = obj(PIPE); m->root = p->root; m->key = mix(words(p->looks, 428), words(p->more, 56)); find(m, 0, p->vertex.at, p->vertex.bytes); find(m, 1, p->pixel.at, p->pixel.bytes); passed(p->pixel); *o = m; return 0; }
-static int d_worked(Obj *d, Working *p, void *id, Obj **o) { Obj *m = obj(PIPE); m->root = p->root; find(m, 0, p->code.at, p->code.bytes); *o = m; return 0; }
+static int d_drawn(Obj *d, Drawing *p, void *id, Obj **o) { if (is_refused("a drawing")) return -1; Obj *m = obj(PIPE); m->root = p->root; m->key = mix(words(p->looks, 428), words(p->more, 56)); find(m, 0, p->vertex.at, p->vertex.bytes); find(m, 1, p->pixel.at, p->pixel.bytes); passed(p->pixel); *o = m; return 0; }
+static int d_worked(Obj *d, Working *p, void *id, Obj **o) { if (is_refused("a kernel")) return -1; Obj *m = obj(PIPE); m->root = p->root; find(m, 0, p->code.at, p->code.bytes); *o = m; return 0; }
 static int d_list(Obj *d, u32 node, int kind, Obj *from, void *state, void *id, Obj **o) { *o = obj(LIST); (*o)->from = from; return 0; }
 static int d_supports(Obj *d, int what, void *into, u32 bytes) { return -1; }
 static int d_heap(Obj *d, u32 *p, void *id, Obj **o) { *o = obj(HEAP); (*o)->at = calloc(p[1], sizeof(Seat)); (*o)->len = p[1]; return 0; }

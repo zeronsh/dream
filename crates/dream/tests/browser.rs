@@ -192,6 +192,16 @@ fn frames_that_repeat_make_nothing_new_on_the_card() {
 }
 
 #[test]
+fn what_is_prepared_is_made_beside_the_page_and_once() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("prepared");
+    let site = Site::start(&dir, &repository().join("tests/web/prepared.dream"));
+    node("prepared.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_page_shows_why_its_program_ended() {
     let Some(_held) = chrome() else { return };
     let dir = scratch("problem");

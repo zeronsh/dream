@@ -406,7 +406,8 @@ apart: `out.put(k.run, x)`, `out.put(k.run * 4 + i, x)` with `i < 4`. `sorted` a
 its cell: `put(cell, out, x)`, where `counts` holds how many items a cell has and counts down to 0. No step sees half of another, and
 `Group.of(i, n)` runs the same kernel on the processor.
 Overflow, bad indices and `panic` stop a shader, and the program panics with the place. Nothing is said, and the pixel stays as it was, by vertex functions in browsers, by fragment functions that may give None and, built with `-O`, by
-all fragment functions in browsers and by all that draws on Metal. Texts, services and allocation are errors at compile time.", [
+all fragment functions in browsers and by all that draws on Metal. A driver compiles a shader when it is used first, which takes many milliseconds: `gpu.prepare<moved>()`, `gpu.prepare_paint<drawn, glowing>(blend: Over)` and
+`gpu.prepare_depth<drawn>()` start that beside the program and take the settings of `paint`; `gpu.preparing()` tells how many are left, and what is used earlier is made at once. Texts, services and allocation are errors at compile time.", [
         ("use gpu.web as gpu", "gpu.vulkan and gpu.metal have the same as methods"),
         ("away.dot(away)", "a method of arrays"),
         ("stars[c.instance]", "a u32 is an index as it is"),

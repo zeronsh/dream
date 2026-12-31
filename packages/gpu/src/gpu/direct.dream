@@ -2,7 +2,7 @@
 @small
 
 use std.alloc.Heap
-use std.c.{CStr, Foreign, Function, Library}
+use std.c.{CStr, Foreign, Function, Library, Outside}
 use std.win32.com_release
 use gpu.dx
 use std.intrinsics.{
@@ -14,17 +14,21 @@ use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.{Mesh, Surface, told_by}
+use gpu.helper.{
+    Errand, awaits_errand, begins_errand, ends_errand, first_errand, gives_errand, helper_for,
+    kept_for_good, left_of, new_errand, next_errand, sends_away, starts, waits_until_gone
+}
 use gpu.maker.{Maker, number_of}
 use gpu.places.{changed, keep_one, kept_one, near_seat, seat_by, seen}
 use gpu.turns.{MOST_NOTED, Turns}
 use std.shader
 use std.time.Duration
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place, Points, Run, RunShape,
-    Scatter, Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, counted, keeps_near, put_word,
-    can_run_near, trouble_of
+    Canvas, ColorProgram, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place,
+    PointProgram, Points, Run, RunProgram, RunShape, Scatter, Shader, Shown, Started, WORDS_OF_DRAW,
+    bytes_at, counted, keeps_near, put_word, can_run_near, trouble_of
 }
-use std.sync.Confined
+use std.sync.{Atomic, Confined}
 use std.utf16.from_wide
 
 const IN_FLIGHT: usize = 3
@@ -630,6 +634,7 @@ struct Core {
     orders: usize = 0
     lanes: Lanes = Unknown
     ran: [Ran; RAN] = [Ran {}; RAN]
+    helper: usize = 0
 }
 
 enum Lanes {
@@ -1848,6 +1853,7 @@ fn end(c: usize)
     needs Foreign
 {
     await_number(c, look(c).sent)
+    buries_helper(c)
     for d in look(c).dying { com_release(d.thing) }
     for thing in look(c).owned { com_release(thing) }
     release_backs(c)
@@ -1901,6 +1907,7 @@ impl Gpu {
     {
         let Gpu { core, .. } = move self
         change(core, |mut c| c.is_shut = true)
+        ends_helper(core)
         is_closed(core)
     }
 
@@ -2163,6 +2170,50 @@ impl Gpu {
         is_made(self.core)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
+
+    pub fn prepare<K: RunProgram>(self)
+        needs Foreign
+    {
+        for made in K.programs() { prepares_kernel(self.core, made()) }
+    }
+
+    pub fn prepare_paint<P: PointProgram, C: ColorProgram<P.Seen>>(
+        self,
+        into: [Format] = [Color],
+        has_depth: bool = false,
+        shape: shader.Shape = Triangles,
+        blend: shader.Blend = Replace,
+        depth: Depth = Writes,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        if into.len == 0 || into.len > MOST_TARGETS {
+            panic("{into.len} pictures at once are not drawn into")
+        }
+        if into.contains(Deep) { panic("depths are told as `has_depth`") }
+        let depth = if has_depth { depth } else { Ignores }
+        var how = Look { count: into.len, blend, depth, has_depth, culls }
+        for i in 0..into.len { how.formats[i] = into[i] }
+        for points in P.programs() {
+            for colors in C.programs() {
+                prepares_drawing(self.core, points(), Some(colors()), shape, how)
+            }
+        }
+    }
+
+    pub fn prepare_depth<P: PointProgram>(
+        self,
+        shape: shader.Shape = Triangles,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        let how = Look { depth: Writes, has_depth: true, culls }
+        for points in P.programs() { prepares_drawing(self.core, points(), None, shape, how) }
+    }
+
+    pub fn preparing(self) -> usize { left_of(look(self.core).helper) }
 
     pub fn run<G: RunShape>(self, what: Run<G>)
         needs Foreign
@@ -3153,8 +3204,29 @@ fn owns(c: usize, thing: usize) {
     change(c, |mut c| c.owned.push(thing))
 }
 
+fn form_of(shape: shader.Shape) -> i32 {
+    match shape {
+        Triangles => 4
+        Strip => 5
+        Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
+    }
+}
+
 fn refused(code: i32) -> never {
     panic("this graphics card refuses a function made for it: {code}")
+}
+
+fn kernel_by(device: usize, root: usize, code: Code, mut at: usize) -> i32
+    needs Foreign
+{
+    let wish = Working { root, code }
+    let id = dx.PIPELINE_STATE
+    dx.device_create_compute_pipeline_state(
+        device,
+        addr_of(wish).address(),
+        id_of(id),
+        addr_of_mut(mut at).address()
+    )
 }
 
 fn kernel_for(c: usize, shader: Shader) -> usize
@@ -3162,31 +3234,25 @@ fn kernel_for(c: usize, shader: Shader) -> usize
 {
     let first = shader.key()
     if known(c, first, 0, Look {}) is Some(at) { return at }
-    let wish = Working { root: card_root(c), code: code_in(shader.words()) }
     var at = 0usize
-    let id = dx.PIPELINE_STATE
-    let code = dx.device_create_compute_pipeline_state(
-        look(c).device,
-        addr_of(wish).address(),
-        id_of(id),
-        addr_of_mut(mut at).address()
-    )
+    takes_prepared(c, first, 0, Look {}, mut at)
+    if at != 0 { return at }
+    let code = kernel_by(look(c).device, card_root(c), code_in(shader.words()), mut at)
     if code < 0 { refused(code) }
     keep(c, Made { first, second: 0, look: Look {}, at })
     at
 }
 
-fn pipeline_for(
-    c: usize,
-    points: Shader,
-    second: usize,
-    colors: once fn() -> ((static fn() -> Shader)?, u32),
-    how: Look
-) -> usize
+fn drawing_by(
+    device: usize,
+    root: usize,
+    vertex: Code,
+    pixel: Code,
+    how: Look,
+    mut at: usize
+) -> i32
     needs Foreign
 {
-    let first = points.key()
-    if known(c, first, second, how) is Some(at) { return at }
     let source = match how.blend {
         Over | shader.Blend.Add => 5
         Replace | Premultiplied => 2
@@ -3203,16 +3269,13 @@ fn pipeline_for(
             blends[i] = Blend { is_on: 1, source, target, target_alpha: target }
         }
     }
-    provide Alloc = in_heap(heap_of(c))
-    let (made, level) = colors()
-    let pixel = if made is Some(f) { with_flat(f(), level) } else { [] }
     let first_copy = Element { name: FIRST_COPY.address() }
     let wish = Drawing {
         inputs: addr_of(first_copy).address(),
         input_count: 1,
-        root: card_root(c),
-        vertex: code_in(points.words()),
-        pixel: code_in(pixel),
+        root,
+        vertex,
+        pixel,
         blends,
         is_split: 1,
         raster: Raster { cull: if how.culls { 3 } else { 1 }, is_counter_clockwise: 1 },
@@ -3225,14 +3288,162 @@ fn pipeline_for(
         target_count: how.count as u32,
         targets
     }
-    var at = 0usize
     let id = dx.PIPELINE_STATE
-    let code = dx.device_create_graphics_pipeline_state(
-        look(c).device,
+    dx.device_create_graphics_pipeline_state(
+        device,
         addr_of(wish).address(),
         id_of(id),
         addr_of_mut(mut at).address()
     )
+}
+
+@ordered
+struct Wish {
+    errand: Errand
+    at: Atomic<usize>
+    device: usize
+    root: usize
+    vertex: Vec<u32>
+    pixel: Vec<u32>
+    is_kernel: bool
+    is_taken: bool = false
+    first: usize
+    second: usize = 0
+    look: Look = Look {}
+}
+
+fn fulfils(at: usize) {
+    provide Foreign = Outside {}
+    let w = seen<Wish>(at)
+    let (vertex, pixel) = (code_in(w.vertex), code_in(w.pixel))
+    var made = 0usize
+    let code = if w.is_kernel {
+        kernel_by(w.device, w.root, vertex, mut made)
+    } else {
+        drawing_by(w.device, w.root, vertex, pixel, w.look, mut made)
+    }
+    if code >= 0 { w.at.store(made) }
+}
+
+fn is_wished(w: Wish, first: usize, second: usize, how: Look) -> bool {
+    w.first == first && w.second == second && w.look == how
+}
+
+fn asks_beside(c: usize, move new: Wish)
+    needs Foreign
+{
+    let w = move new
+    if known(c, w.first, w.second, w.look) is Some(_) { return }
+    var at = first_errand(look(c).helper)
+    while at != 0 {
+        if is_wished(seen<Wish>(at), w.first, w.second, w.look) { return }
+        at = next_errand(at)
+    }
+    provide Alloc = in_heap(heap_of(c))
+    if look(c).helper == 0 {
+        let at = kept_for_good(helper_for(fulfils))
+        if !starts(at, 1) { return }
+        change(c, |mut c| c.helper = at)
+    }
+    gives_errand(look(c).helper, kept_for_good(move w))
+}
+
+@only_with(asks_beside)
+fn takes_prepared(c: usize, first: usize, second: usize, how: Look, mut into: usize) {
+    var at = first_errand(look(c).helper)
+    while at != 0 && !is_wished(seen<Wish>(at), first, second, how) { at = next_errand(at) }
+    if at == 0 { return }
+    if begins_errand(at) { return ends_errand(at) }
+    awaits_errand(at)
+    let made = seen<Wish>(at).at.load()
+    if made == 0 || seen<Wish>(at).is_taken { return }
+    changed<Wish, ()>(at, |mut w| w.is_taken = true)
+    keep(c, Made { first, second, look: how, at: made })
+    into = made
+}
+
+@only_with(asks_beside)
+fn ends_helper(c: usize) { if look(c).helper != 0 { sends_away(look(c).helper) } }
+
+@only_with(asks_beside)
+fn buries_helper(c: usize)
+    needs Foreign
+{
+    let helper = look(c).helper
+    if helper == 0 { return }
+    waits_until_gone(helper)
+    var at = first_errand(helper)
+    while at != 0 {
+        if !seen<Wish>(at).is_taken { com_release(seen<Wish>(at).at.load()) }
+        at = next_errand(at)
+    }
+}
+
+fn prepares_kernel(c: usize, shader: Shader)
+    needs Foreign
+{
+    if shader.is_none() { return }
+    let root = card_root(c)
+    provide Alloc = in_heap(heap_of(c))
+    asks_beside(c, Wish {
+        errand: new_errand(),
+        at: Atomic.new(0),
+        device: look(c).device,
+        root,
+        vertex: shader.words().to_vec(),
+        pixel: [],
+        is_kernel: true,
+        first: shader.key()
+    })
+}
+
+fn prepares_drawing(c: usize, points: Shader, colors: Shader?, shape: shader.Shape, how: Look)
+    needs Foreign
+{
+    form_of(shape)
+    if points.is_none() { return }
+    let root = card_root(c)
+    provide Alloc = in_heap(heap_of(c))
+    let pixel: Vec<u32> = match colors {
+        Some(colors) => {
+            if colors.is_none() { return }
+            with_flat(colors, level_for(points, colors, how))
+        }
+        None => []
+    }
+    asks_beside(c, Wish {
+        errand: new_errand(),
+        at: Atomic.new(0),
+        device: look(c).device,
+        root,
+        vertex: points.words().to_vec(),
+        pixel: move pixel,
+        is_kernel: false,
+        first: points.key(),
+        second: if colors is Some(c) { c.key() } else { 0 },
+        look: how
+    })
+}
+
+fn pipeline_for(
+    c: usize,
+    points: Shader,
+    second: usize,
+    colors: once fn() -> ((static fn() -> Shader)?, u32),
+    how: Look
+) -> usize
+    needs Foreign
+{
+    let first = points.key()
+    if known(c, first, second, how) is Some(at) { return at }
+    var at = 0usize
+    takes_prepared(c, first, second, how, mut at)
+    if at != 0 { return at }
+    provide Alloc = in_heap(heap_of(c))
+    let (made, level) = colors()
+    let pixel = if made is Some(f) { with_flat(f(), level) } else { [] }
+    let (vertex, pixel) = (code_in(points.words()), code_in(pixel))
+    let code = drawing_by(look(c).device, card_root(c), vertex, pixel, how, mut at)
     if code < 0 { refused(code) }
     keep(c, Made { first, second, look: how, at })
     at
@@ -3849,11 +4060,7 @@ impl Pass {
         needs Foreign
     {
         few_enough(vertices, copies)
-        let form = match shape {
-            Triangles => 4
-            Strip => 5
-            Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
-        }
+        let form = form_of(shape)
         let list = self.commands.list()
         self.give_pictures(given, has_pictures)
         dx.graphics_command_list_ia_set_primitive_topology(list, form)

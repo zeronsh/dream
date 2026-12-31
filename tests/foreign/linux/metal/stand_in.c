@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <unistd.h>
+#include "../beside.h"
 typedef uint64_t u64; typedef size_t N;
 typedef struct Sel { void *run; const char *name; } Sel;
 enum { PLAIN = 1, BUFFER, TEXTURE, LIBRARY, FUNCTION, DRAWN, KERNEL, DEEP, QUEUE, LIST, DRAWS, WORKS, COPIES, STRING, PLAN_TEX, PLAN_PIPE, PLAN_PASS, PLAN_DEEP, COLOR, OPTIONS, ERROR, POOL };
@@ -25,22 +26,22 @@ struct Obj {
 static Obj *waiting[4096]; static N waits;
 static long alive[32];
 __attribute__((destructor)) static void all_is_given_back(void) { for (int i = 0; i < 32; i++) if (alive[i]) { fprintf(stderr, "metal: %ld things of kind %d are never given back\n", alive[i], i); fflush(NULL); _exit(3); } }
-static Obj *obj(int kind) { alive[kind]++; Obj *o = calloc(1, sizeof *o); o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
-static void retain(Obj *o) { if (o && o->refs < (1L << 40)) o->refs++; }
+static Obj *obj(int kind) { __atomic_add_fetch(&alive[kind], 1, __ATOMIC_SEQ_CST); Obj *o = calloc(1, sizeof *o); o->refs = 1; o->kind = kind; o->last = &o->first; return o; }
+static void retain(Obj *o) { if (o && __atomic_load_n(&o->refs, __ATOMIC_SEQ_CST) < (1L << 40)) __atomic_add_fetch(&o->refs, 1, __ATOMIC_SEQ_CST); }
 static void drop(Obj *o);
 static u64 mix(u64 h, u64 v) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); h *= 0xff51afd7ed558ccdull; return h ^ h >> 32; }
 static u64 words(const uint8_t *p, N len) { u64 h = 7; for (N i = 0; i + 4 <= len; i += 4) { uint32_t w; memcpy(&w, p + i, 4); if (w) h = mix(mix(h, i), w); } return h; }
 static u64 text_of(const char *s) { u64 h = 3; while (*s) h = mix(h, (uint8_t)*s++); return h; }
 static void drop(Obj *o) {
   if (!o || o->refs >= (1L << 40)) return;
-  if (--o->refs > 0) return;
+  if (__atomic_sub_fetch(&o->refs, 1, __ATOMIC_SEQ_CST) > 0) return;
   if (o->kind == LIST) { for (N i = 0; i < o->holds; i++) drop(o->held[i]); free(o->held); while (o->first) { Order *n = o->first->next; for (int s = 0; s < 2; s++) for (int i = 0; i < 31; i++) free(o->first->buf[s][i].bytes); free(o->first); o->first = n; } }
   if (o->kind == BUFFER) { memset(o->at, 0xdd, o->len); free(o->at); }
   if (o->kind == DRAWS || o->kind == WORKS) { for (int s = 0; s < 2; s++) for (int i = 0; i < 31; i++) free(o->now_order.buf[s][i].bytes); drop(o->list); }
   if (o->kind == COPIES) drop(o->list);
   if (o->kind == PLAN_PASS || o->kind == PLAN_PIPE) for (int i = 0; i < 9; i++) drop(o->part[i]);
   if (o->kind == DRAWN || o->kind == KERNEL) { drop(o->one); drop(o->two); }
-  alive[o->kind]--; free(o->text); memset(o, 0xdd, sizeof *o); free(o);
+  __atomic_sub_fetch(&alive[o->kind], 1, __ATOMIC_SEQ_CST); free(o->text); memset(o, 0xdd, sizeof *o); free(o);
 }
 static void hold(Obj *list, Obj *o) { if (!o) return; for (N i = 0; i < list->holds; i++) if (list->held[i] == o) return; if (list->holds == list->room) { list->room = list->room * 2 + 16; list->held = realloc(list->held, list->room * sizeof *list->held); } retain(o); list->held[list->holds++] = o; }
 static void find(Obj *f, const char *s) {
@@ -111,8 +112,8 @@ static void passed(char *text) {
 }
 static Obj *F(m_library, Obj *text, Obj *how) { Obj *o = obj(LIBRARY); o->text = strdup(text->text); passed(o->text); return o; }
 static Obj *F(m_function, Obj *name) { Obj *o = obj(FUNCTION); if (!strstr(self->text, name->text)) { return NULL; } o->text = strdup(name->text); o->key = mix(text_of(self->text), text_of(name->text)); find(o, self->text); return o; }
-static Obj *F(m_pipeline, Obj *plan, Obj **e) { Obj *o = obj(DRAWN); o->one = plan->one; o->two = plan->two; retain(o->one); retain(o->two); u64 h = 1; for (int i = 0; i < 16; i++) h = mix(h, plan->set[i]); for (int i = 0; i < 9; i++) if (plan->part[i]) for (int k = 0; k < 16; k++) h = mix(h, plan->part[i]->set[k]); o->key = h; return o; }
-static Obj *F(m_kernel, Obj *f, Obj **e) { Obj *o = obj(KERNEL); o->one = f; retain(f); return o; }
+static Obj *F(m_pipeline, Obj *plan, Obj **e) { if (is_refused("a drawing")) return NULL; Obj *o = obj(DRAWN); o->one = plan->one; o->two = plan->two; retain(o->one); retain(o->two); u64 h = 1; for (int i = 0; i < 16; i++) h = mix(h, plan->set[i]); for (int i = 0; i < 9; i++) if (plan->part[i]) for (int k = 0; k < 16; k++) h = mix(h, plan->part[i]->set[k]); o->key = h; return o; }
+static Obj *F(m_kernel, Obj *f, Obj **e) { if (is_refused("a kernel")) return NULL; Obj *o = obj(KERNEL); o->one = f; retain(f); return o; }
 static Obj *F(m_queue) { return obj(QUEUE); }
 static Obj *F(m_buffer, N len, N how) { Obj *o = obj(BUFFER); o->at = calloc(1, len + 64); o->len = len; return o; }
 static Obj *F(m_texture, Obj *plan) { Obj *o = obj(TEXTURE); o->format = plan->set[0]; o->w = plan->set[1]; o->h = plan->set[2]; o->now = 0xbad; return o; }
