@@ -75,7 +75,7 @@ use dream_base::progress::{Work, counted};
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
-use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
+use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, ImplOf, Program};
 use dream_borrow::Answers;
 use entry::Compiled;
 use std::sync::atomic::Ordering::Relaxed;
@@ -264,7 +264,8 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
             break ((0..first).chain(known..cx.inst_count()), roots, bodies);
         }
     };
-    let (of_target, mut warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
+    let (errors, mut warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
+    let (of_assembly, of_target): (Warnings, Warnings) = errors.into_iter().partition(|w| w.1.code == asm::REFUSED);
     if !warnings.is_empty() {
         let mut reached = reached_from(&cx, roots.iter().copied(), &bodies);
         by_constants.clone().for_each(|f| _ = reached.insert(f));
@@ -279,12 +280,21 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
         diags.extend(told.into_iter().map(|w| w.1));
         cx.leaves_some.fetch_or(!others.is_empty(), std::sync::atomic::Ordering::Relaxed);
     }
+    let mut is_silent = false;
+    if !of_assembly.is_empty() {
+        let mut reached = reached_from(&cx, roots.iter().copied().filter(|f| is_open(&cx, p, *f)), &bodies);
+        reached.union_with(&reached_from_programs(&cx, p, sources, &bodies, false));
+        by_constants.clone().for_each(|f| _ = reached.insert(f));
+        let (told, others): (Warnings, Warnings) = of_assembly.into_iter().partition(|w| reached.contains(w.0.0 as usize));
+        cx.diags.lock().unwrap().extend(told.into_iter().map(|w| w.1));
+        is_silent = !others.is_empty();
+    }
     let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
     let has_errors = !errors.is_empty();
     let diags = grows::told(in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect()));
     let leaves_some = !p.mains.is_empty() && (cx.leaves_some.load(std::sync::atomic::Ordering::Relaxed) || builds_each && has_errors);
     let entries = roots.iter().copied().filter(|f| cx.inst_of(*f).key.part == Part::Entry).collect();
-    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { entries, roots, of_constants: by_constants.count(), warnings }));
+    let kept = (!has_errors && !leaves_some && !is_silent && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { entries, roots, of_constants: by_constants.count(), warnings }));
     Looked { diags, kept, leaves_some }
 }
 
@@ -294,6 +304,15 @@ pub(crate) fn is_without_program(p: &Program) -> bool {
 
 fn is_of_program(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     sources.packages.has_programs() && sources.packages.member_of(&p.path(d)).is_some_and(|m| m.program.is_some())
+}
+
+fn is_open(cx: &Cx, p: &Program, f: FuncId) -> bool {
+    let InstKey { def, part, .. } = cx.inst_of(f).key;
+    if !matches!(part, Part::Fn | Part::Chained) {
+        return true;
+    }
+    let is_of_a_trait = p.impls.get(&p.defs[def].parent).is_some_and(|i| !matches!(i.of, ImplOf::Inherent));
+    (p.defs[def].is_pub || is_of_a_trait || p.tests.contains(&def)) && cx.face(def).machine.is_none()
 }
 
 fn reached_from_programs(cx: &Cx, p: &Program, sources: &SourceMap, bodies: &Lowered, builds_each: bool) -> BitSet {
@@ -321,7 +340,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     }
     if p.main.is_none() {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        for d in of.into_iter().filter(|d| !is_of_program(p, sources, *d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        for d in of.into_iter().filter(|d| !is_of_program(p, sources, *d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s)) && cx.of_another_processor(*d).is_none()) {
             roots.push(cx.inst(cx.whole(d, &[])).0);
         }
     }

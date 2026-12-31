@@ -255,6 +255,34 @@ fn errors_follow_what_is_typed() {
 }
 
 #[test]
+fn assembly_of_another_processor_is_an_error_where_others_reach_it() {
+    let (other, asks) = if cfg!(target_arch = "aarch64") { ("asm x64 fn other() -> u64\n    pure\n{\n    mov result, 1\n}\n", "!on_arm()") } else { ("asm arm64 fn other() -> u64\n    pure\n{\n    mov result, 1\n}\n", "on_arm()") };
+    let text = |helper: &str, shown: &str| format!("@trusted\n\nuse std.intrinsics.on_arm\n\n{other}\nfn helper() -> u64 {{ {helper} }}\n\npub fn shown() -> u64 {{ {shown} }}\n");
+    let guarded = |call: &str| format!("if {asks} {{ {call} }} else {{ 2 }}");
+    let steps = [
+        (text(&guarded("other()"), "helper()"), ""),
+        (text("other()", "helper()"), "E0908 10"),
+        (text("other()", &guarded("helper()")), ""),
+        (text("other()", "helper()"), "E0908 10"),
+        (text("1", "helper()"), ""),
+        (text("1", "helper() + other()"), "E0908 12"),
+        (text("other()", "3"), ""),
+        (text("other() + 1", "3"), ""),
+        (text("other() + 1", "helper()"), "E0908 10"),
+    ];
+    let mut c = Client::ready("assembly", "{}");
+    c.open("a.dream", &steps[0].0);
+    for (version, (text, wanted)) in (1..).zip(&steps) {
+        if version > 1 {
+            c.change("a.dream", version, &[(None, text)]);
+        }
+        let errors: Vec<String> = c.codes("a.dream", version).into_iter().filter(|c| c.starts_with('E')).collect();
+        assert_eq!(errors.join(" "), *wanted, "step {version}");
+    }
+    c.finish();
+}
+
+#[test]
 fn what_the_editor_saw_first_can_be_run() {
     let text = "fn main() needs Out {\n    Out.println(\"seen\")\n}\n";
     let mut c = Client::ready("seen_first", EVERYTHING);

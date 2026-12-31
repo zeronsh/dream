@@ -832,10 +832,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.lands_behind();
                 return self.dead_place(l);
             }
-            let key = if self.jumping { InstKey { def, part: Part::Chained, args } } else { self.cx.whole(def, args) };
-            let r = self.call_inst(key, &ops, &env, l, dst, on_fail);
-            self.claim_results(def, args, &ops, r, l);
-            r
+            let face = self.cx.face(def);
+            if face.machine.is_some() && self.is_of_another_processor(def, "calls") {
+                self.dead_place(l)
+            } else {
+                let part = if self.jumping || face.jumps { Part::Chained } else { Part::Fn };
+                let r = self.call_inst(InstKey { def, part, args }, &ops, &env, l, dst, on_fail);
+                self.claim_results(def, args, &ops, r, l);
+                r
+            }
         };
         self.ask_results(def, args, &ops, r, l);
         let r = self.after_heap(kept, r, l);
@@ -877,7 +882,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let face = self.cx.face(def);
-        if face.jumps {
+        if face.jumps || face.machine.is_some_and(|m| !self.cx.runs(m)) {
             return false;
         }
         if !sig.fails.is_empty() {

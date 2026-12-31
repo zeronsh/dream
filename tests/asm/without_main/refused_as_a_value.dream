@@ -1,0 +1,19 @@
+@trusted
+
+use std.intrinsics.on_arm
+
+asm arm64 fn one_on_arm() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub asm x64 fn one_on_x64() -> u64
+    pure
+{
+    mov result, 1
+}
+
+fn twice(f: fn() -> u64) -> u64 { f() + f() }
+
+pub fn four() -> u64 { twice(one_on_arm) + twice(one_on_x64) }

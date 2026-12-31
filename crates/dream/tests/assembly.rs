@@ -84,6 +84,23 @@ fn what_would_break_the_code_around_is_refused() {
 }
 
 #[test]
+fn a_file_without_main_is_refused_only_where_others_reach_another_processor() {
+    let all = cases("without_main");
+    let targets = [("x86_64-linux", "one_on_arm"), ("aarch64-linux", "one_on_x64")];
+    par_map(all.len() * targets.len(), 1, |i| {
+        let (source, (target, wrong)) = (&all[i / targets.len()], targets[i % targets.len()]);
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache", &format!("--target={target}")]).arg(source).env("DREAM_DIAGNOSTICS", "short").output().unwrap();
+        let said = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
+        if !name.starts_with("refused") {
+            return assert!(o.status.success() && !said.contains("E0908"), "{name} for {target}: {said}");
+        }
+        let wanted = format!("this {} `{wrong}`, assembly of", if name == "refused_as_a_value_with_a_name" { "passes on" } else { "calls" });
+        assert!(!o.status.success() && said.contains("E0908") && said.contains(&wanted), "{name} for {target}: {said}");
+    });
+}
+
+#[test]
 fn newer_instructions_are_refused_before_avx_and_accepted_behind_a_question() {
     let runs_here = cfg!(all(target_arch = "x86_64", any(target_os = "linux", windows))) || Path::new("/proc/sys/fs/binfmt_misc/qemu-x86_64").exists();
     if !runs_here {

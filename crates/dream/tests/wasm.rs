@@ -24,7 +24,7 @@ fn lacking(said: &str) -> Option<String> {
     if said.contains("tasks cannot move between the cores of wasm32") {
         return Some("tasks that move between cores".into());
     }
-    if said.contains("this is assembly of") {
+    if said.contains("the program is made for another processor") {
         return Some("instructions of another processor".into());
     }
     if said.contains("error[E0911]") {

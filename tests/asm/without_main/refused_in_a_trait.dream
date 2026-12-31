@@ -1,0 +1,23 @@
+@trusted
+
+use std.intrinsics.on_arm
+
+asm arm64 fn one_on_arm() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub asm x64 fn one_on_x64() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub struct Counted { pub count: u64 }
+
+impl Eq for Counted {
+    fn eq(self, other: Counted) -> bool {
+        self.count == other.count && one_on_arm() == one_on_x64()
+    }
+}

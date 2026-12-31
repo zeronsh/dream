@@ -79,6 +79,7 @@ pub struct Info {
     pub steady: Bits,
     pub thins: bool,
     pub gives_each: bool,
+    pub machine: Option<dream_asm::Arch>,
     pub refilled: Seldom<BitSet>,
     pub emptied_closures: Seldom<BitSet>,
     pub turns: Bits,
@@ -123,6 +124,7 @@ pub struct Face {
     pub thins: bool,
     pub gives_each: bool,
     pub yields: u32,
+    pub machine: Option<dream_asm::Arch>,
     pub passed_on: Option<Vec<DefId>>,
 }
 
@@ -172,7 +174,7 @@ impl Info {
             let l = l.0 as usize;
             ParamFace { pinned: self.pinned.contains(l), kept: self.kept.contains(l), steady: self.steady.contains(l) }
         };
-        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, gives_each: self.gives_each, yields: self.yields, passed_on: None }
+        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, gives_each: self.gives_each, yields: self.yields, machine: self.machine, passed_on: None }
     }
 }
 
@@ -2023,6 +2025,11 @@ impl Scan<'_> {
                 self.pin(*a);
                 self.change(*a);
             }),
+            ExprKind::Intrinsic { op: Intrinsic::Machine | Intrinsic::MachinePure, args, .. } => {
+                if let ExprKind::Str(text) = b.exprs[b.expr_lists[args][0]].kind {
+                    self.info.machine = dream_asm::Template::read(text.as_str()).map(|t| t.arch);
+                }
+            }
             ExprKind::Call { callee, args, jumps, .. } => {
                 self.info.calls += 1;
                 self.info.jumps += jumps as u32;

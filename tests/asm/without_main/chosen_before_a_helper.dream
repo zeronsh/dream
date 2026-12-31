@@ -1,0 +1,21 @@
+@trusted
+
+use std.intrinsics.on_arm
+
+asm arm64 fn one_on_arm() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub asm x64 fn one_on_x64() -> u64
+    pure
+{
+    mov result, 1
+}
+
+fn helper() -> u64 { one_on_arm() + 1 }
+
+fn other_helper() -> u64 { one_on_x64() + 1 }
+
+pub fn two() -> u64 { if on_arm() { helper() } else { other_helper() } }

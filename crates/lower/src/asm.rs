@@ -8,9 +8,45 @@ use dream_ir::*;
 use dream_obj::Arch as Machine;
 use dream_thir::*;
 
+pub(crate) const REFUSED: &str = "E0908";
+
+fn which_to_call(arch: Arch) -> String {
+    let asks = match arch {
+        Arch::X64 => "on_x64",
+        Arch::A64 => "on_arm",
+        Arch::Rv64 => "on_riscv",
+    };
+    format!("decide with `if {asks}()` which of two functions is called")
+}
+
+impl Cx<'_> {
+    fn error_where_reached(&self, d: Diag) {
+        let looks_at_all = self.opts.without_program || !self.p.mains.is_empty();
+        if looks_at_all && !self.is_child { crate::told::tell(d) } else { self.error_once(d) }
+    }
+    pub fn runs(&self, arch: Arch) -> bool {
+        matches!((self.opts.target.arch, arch), (Machine::X64, Arch::X64) | (Machine::A64, Arch::A64) | (Machine::Rv64, Arch::Rv64))
+    }
+    pub fn of_another_processor(&self, d: DefId) -> Option<Arch> {
+        self.face(d).machine.filter(|a| !self.runs(*a))
+    }
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn refuse_where_reached(&mut self, d: Diag) {
+        self.errors += 1;
+        self.cx.error_where_reached(d);
+        self.b.trap(TrapCode::Unreachable);
+    }
+    pub fn is_of_another_processor(&mut self, def: DefId, does: &str) -> bool {
+        let Some(arch) = self.cx.of_another_processor(def) else { return false };
+        let called = &self.cx.p.defs[def];
+        let what = format!("this {does} `{}`, assembly of {}, and the program is made for another processor", called.name, arch.name());
+        self.refuse_where_reached(Diag::error(REFUSED, self.b.span, what).label(called.span, "the assembly").note(which_to_call(arch)));
+        true
+    }
     fn refuse_machine(&mut self, span: Span, message: String, note: Option<&str>) {
-        self.refuse_foreign("E0908", span, message, note);
+        self.refuse_foreign(REFUSED, span, message, note);
     }
     pub fn refuse_foreign(&mut self, code: &'static str, span: Span, message: String, note: Option<&str>) {
         self.errors += 1;
@@ -52,14 +88,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        let own = match self.cx.opts.target.arch {
-            Machine::X64 => Some(Arch::X64),
-            Machine::A64 => Some(Arch::A64),
-            Machine::Rv64 => Some(Arch::Rv64),
-            Machine::Wasm32 => None,
-        };
-        if own != Some(t.arch) {
-            self.refuse_machine(self.b.span, format!("this is assembly of {}, and the program is made for another processor", t.arch.name()), Some("decide with `if on_arm()` which of two functions is called"));
+        if !self.cx.runs(t.arch) {
+            let what = format!("this is assembly of {}, and the program is made for another processor", t.arch.name());
+            self.refuse_where_reached(Diag::error(REFUSED, self.b.span, what).note(which_to_call(t.arch)));
             return self.dead_place(l);
         }
         for ((name, n), (p, l)) in t.consts.iter_mut().zip(consts) {
@@ -128,7 +159,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if let Some((name, at)) = t.is_after_v2().filter(|_| self.cx.opts.before_avx) {
             let at = if at == u32::MAX { span } else { Span::new(span.lo + at, span.lo + at + 1) };
-            self.refuse_machine(at, format!("`{name}` needs a processor with AVX2, and the program is made for x86-64-v2, which has none"), Some("write it with instructions up to SSE4.2 and call that where `before_avx()` says so, or build with `--cpu=x86-64-v3`"));
+            let d = Diag::error(REFUSED, at, format!("`{name}` needs a processor with AVX2, and the program is made for x86-64-v2, which has none"));
+            self.refuse_where_reached(d.note("write it with instructions up to SSE4.2 and call that where `before_avx()` says so, or build with `--cpu=x86-64-v3`"));
             return self.dead_place(l);
         }
         let sig = Sig { params: params.into_iter().map(dream_ir::Param::new).collect(), rets: rets.clone().into(), errs: None, conv: Conv::Dream };

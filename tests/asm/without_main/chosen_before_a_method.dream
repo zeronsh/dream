@@ -1,0 +1,25 @@
+@trusted
+
+use std.intrinsics.on_arm
+
+asm arm64 fn one_on_arm() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub asm x64 fn one_on_x64() -> u64
+    pure
+{
+    mov result, 1
+}
+
+pub struct Counted { pub count: u64 }
+
+impl Counted {
+    fn on_the_other(self) -> u64 { self.count + one_on_arm() }
+
+    fn on_x64(self) -> u64 { self.count + one_on_x64() }
+
+    pub fn next(self) -> u64 { if on_arm() { self.on_the_other() } else { self.on_x64() } }
+}

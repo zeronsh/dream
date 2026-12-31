@@ -262,6 +262,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Comptime(x) => self.comptime(x, l),
             ExprKind::FnItem(d, args) => {
+                if self.is_of_another_processor(d, "passes on") {
+                    return self.dead_place(l);
+                }
                 let args = self.mono_list(args);
                 self.fn_item(d, args, l)
             }
