@@ -13,6 +13,9 @@ dream-interp.workspace = true
 dream-gpu.workspace = true
 dream-sema = { path = "../sema" }
 dream-borrow.workspace = true
+dream-x64.workspace = true
+dream-a64.workspace = true
+dream-rv64.workspace = true
 
 [dev-dependencies]
 dream-parse.workspace = true

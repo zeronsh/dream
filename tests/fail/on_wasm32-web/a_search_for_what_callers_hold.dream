@@ -1,0 +1,13 @@
+@trusted
+
+use std.intrinsics.{PRESERVED, on_wasm, preserved_registers}
+
+fn asked() -> usize { if on_wasm() { 0 } else { preserved_registers()[0] } }
+
+fn main()
+    needs Out
+{
+    Out.println("{PRESERVED} {asked()}")
+    let registers = preserved_registers()
+    Out.println("{registers[0]}")
+}

@@ -228,3 +228,19 @@ fn a_comparison_that_is_missing_stops_the_compiler() {
         assert!(refused > 50 && taken * 20 < refused, "{name}: {refused} refused, {taken} taken");
     }
 }
+
+fn gives_back<M: crate::machine::Machine>(listed: u128) {
+    let own = M::GPRS.union(M::VECS).union(M::MASK_REGS);
+    let kept = own.minus(M::clobbered_by(dream_ir::Conv::Dream)).minus(RegSet::of([M::STACK])).inter(M::CALLEE_SAVED.union(RegSet(M::CALLEE_ORDER.iter().fold(0, |all, r| all | 1 << r.0))));
+    let named: Vec<String> = kept.minus(RegSet(listed)).iter().map(M::name).collect();
+    assert!(!kept.is_empty() && named.is_empty(), "{named:?} are given back and not in `PRESERVED`");
+    let lost = M::clobbered_by(dream_ir::Conv::Dream).inter(RegSet(listed)).minus(M::HALF_SAVED);
+    assert!(lost.is_empty(), "{:?} are in `PRESERVED` and lost by a call", lost.iter().map(M::name).collect::<Vec<_>>());
+}
+
+#[test]
+fn all_that_a_function_gives_back_is_among_the_preserved_registers() {
+    gives_back::<crate::x64::X64>(dream_x64::abi::PRESERVED.bits() as u128);
+    gives_back::<crate::a64::A64>(dream_a64::abi::PRESERVED.0 as u128);
+    gives_back::<crate::rv64::Rv64>(dream_rv64::abi::PRESERVED.0 as u128);
+}

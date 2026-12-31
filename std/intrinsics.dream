@@ -754,6 +754,12 @@ pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
 pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -> usize
     requires agreed()
 
+pub const PRESERVED: usize = 24
+
+@intrinsic("preserved_registers")
+@raw
+pub fn preserved_registers() -> [usize; PRESERVED]
+
 @intrinsic("fn_addr")
 @raw
 pub fn fn_addr<F>(f: F) -> usize

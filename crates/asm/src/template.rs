@@ -148,11 +148,14 @@ impl Template {
             self.operands[k].reg.is_none() && taken || self.operands[k].reg.is_some() && regs[..k].iter().zip(&self.operands).any(|(p, o)| p == r && o.reg.is_none())
         })
     }
+    fn is_of_the_thread(arch: Arch, r: Reg) -> bool {
+        r.file == File::General && matches!((arch, r.n), (Arch::X64, 15) | (Arch::A64, 27 | 28) | (Arch::Rv64, 26 | 27))
+    }
     pub fn reserved(arch: Arch, r: Reg) -> Option<&'static str> {
         match (arch, r.n) {
             _ if r.file != File::General => None,
             (Arch::X64, 4) | (Arch::A64, 32) | (Arch::Rv64, 2) => Some("is the stack pointer"),
-            (Arch::X64, 15) | (Arch::A64, 27 | 28) | (Arch::Rv64, 26 | 27) => Some("holds the address of what belongs to the thread"),
+            _ if Template::is_of_the_thread(arch, r) => Some("holds the address of what belongs to the thread"),
             (Arch::A64, 18) => Some("belongs to the system on some machines"),
             (Arch::Rv64, 3 | 4) => Some("belongs to the linker and the C library"),
             (Arch::A64, 29) | (Arch::Rv64, 8) => Some("holds the frame"),
@@ -187,6 +190,17 @@ impl Template {
         let declared = |r: Reg| self.operands.iter().any(|o| o.reg == Some(r)) || self.changes.contains(&r);
         let harmless = |r: Reg| r.file == File::General && matches!((self.arch, r.n), (Arch::X64, 4) | (Arch::A64, 31 | 32) | (Arch::Rv64, 0 | 2));
         for (r, at) in &seen.regs {
+            if Template::is_of_the_thread(self.arch, *r) {
+                if seen.changed.iter().any(|c| c.0 == *r) {
+                    let why = Template::reserved(self.arch, *r).unwrap_or_default();
+                    return bad(*at, format!("`{}` {why}: it can be read here and not written", self.shown(*r)));
+                }
+                if self.touches != Touches::Everything {
+                    let word = if self.touches == Touches::Nothing { "pure" } else { "reads" };
+                    return bad(*at, format!("`{word}` says that the same operands give the same result, and `{}` is none of them: leave the word away", self.shown(*r)));
+                }
+                continue;
+            }
             if !declared(*r) && !harmless(*r) {
                 return bad(*at, format!("`{0}` belongs to the code around: bind an operand to it with `in {0}`, or say `changes {0}`", self.shown(*r)));
             }

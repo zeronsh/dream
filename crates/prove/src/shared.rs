@@ -788,7 +788,7 @@ pub fn changes_contents(op: Intrinsic) -> bool {
 fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
-        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem => Touch::Acts,
+        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | PreservedRegisters | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem => Touch::Acts,
         AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | HeldLoad | RefPlace | ThreadPtr | OwnPlaceOfThread | WatchTable | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,

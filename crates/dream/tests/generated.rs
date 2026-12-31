@@ -383,6 +383,12 @@ fn what_is_worked_out_while_compiling_never_holds_an_address_of_the_compiler() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_search_finds_what_every_function_further_up_holds() {
+    part_of_a_table("registers_of_callers", 60);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_alloc_takes_over_only_memory_that_it_made() {
     part_of_a_table("taken_over", 1500);
 }

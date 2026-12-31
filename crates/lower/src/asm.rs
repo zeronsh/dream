@@ -2,7 +2,7 @@ use crate::cx::*;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_asm::{Arch, File, Template, Touches};
+use dream_asm::{Arch, File, Operand, Reg, Template, Touches};
 use dream_base::{Diag, Span, Symbol};
 use dream_ir::*;
 use dream_obj::Arch as Machine;
@@ -32,6 +32,54 @@ impl Cx<'_> {
     }
 }
 
+fn files(set: u64, vectors_at: u32, masks_at: u32) -> Vec<Reg> {
+    let of = |n: u32| match n {
+        n if n >= masks_at => Reg { file: File::Mask, n: (n - masks_at) as u8 },
+        n if n >= vectors_at => Reg::vector((n - vectors_at) as u8),
+        n => Reg::general(n as u8),
+    };
+    (0..64).filter(|n| set >> n & 1 != 0).map(of).collect()
+}
+
+pub fn preserved(arch: Arch) -> Vec<Reg> {
+    match arch {
+        Arch::X64 => files(dream_x64::abi::PRESERVED.bits(), 16, 48),
+        Arch::A64 => files(dream_a64::abi::PRESERVED.0, 32, 64),
+        Arch::Rv64 => files(dream_rv64::abi::PRESERVED.0, 32, 64),
+    }
+}
+
+fn stores_the_preserved(arch: Arch) -> Template {
+    let into = Reg::general(if arch == Arch::Rv64 { 10 } else { 0 });
+    let lost = match arch {
+        Arch::X64 => files(dream_x64::abi::CALLER_SAVED.bits(), 16, 48),
+        Arch::A64 => files(dream_a64::abi::CALLER_SAVED.0 | dream_a64::abi::CALLEE_SAVED_LOW_HALVES.0, 32, 64),
+        Arch::Rv64 => files(dream_rv64::abi::CALLER_SAVED.0, 32, 64).into_iter().chain((0..32).map(|n| Reg { file: File::Mask, n })).collect(),
+    };
+    let mut t = Template {
+        arch,
+        touches: Touches::Everything,
+        stack: 0,
+        operands: vec![Operand { name: "into".into(), file: File::General, bytes: 8, reg: Some(into), input: true, output: None }],
+        changes: lost.into_iter().filter(|r| *r != into).collect(),
+        consts: vec![],
+        text: String::new(),
+    };
+    let line = |(k, r): (usize, &Reg)| {
+        let (name, at) = (t.shown(*r), 8 * k);
+        match (arch, r.file) {
+            (Arch::X64, _) => format!("mov [into + {at}], {name}"),
+            (Arch::A64, File::Vector) => format!("str d{}, [into, {at}]", r.n),
+            (Arch::A64, _) => format!("str {name}, [into, {at}]"),
+            (Arch::Rv64, File::Vector) => format!("fsd {name}, {at}(into)"),
+            (Arch::Rv64, _) => format!("sd {name}, {at}(into)"),
+        }
+    };
+    let text = preserved(arch).iter().enumerate().map(line).collect::<Vec<_>>().join("\n");
+    t.text = text;
+    t
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn refuse_where_reached(&mut self, d: Diag) {
         self.errors += 1;
@@ -44,6 +92,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let what = format!("this {does} `{}`, assembly of {}, and the program is made for another processor", called.name, arch.name());
         self.refuse_where_reached(Diag::error(REFUSED, self.b.span, what).label(called.span, "the assembly").note(which_to_call(arch)));
         true
+    }
+    pub fn preserved_registers(&mut self, l: Lay) -> Place {
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let arch = match self.cx.opts.target.arch {
+            Machine::X64 => Arch::X64,
+            Machine::A64 => Arch::A64,
+            Machine::Rv64 => Arch::Rv64,
+            Machine::Wasm32 => {
+                let why = "`preserved_registers` finds nothing in a program for WebAssembly: what its functions hold no other function can read";
+                self.refuse_where_reached(Diag::error("E0907", self.b.span, why).note("keep a list of the objects that are in use, or search only while no function holds one"));
+                return self.dead_place(l);
+            }
+        };
+        let t = stores_the_preserved(arch);
+        assert!(8 * preserved(arch).len() as u64 <= l.size, "the array of `preserved_registers` is too short");
+        self.b.f.attrs.inline = Inline::Never;
+        let d = self.temp(l);
+        let to = self.pointer(d);
+        let (zero, bytes) = (self.b.iconst(Type::I8, 0), self.b.i64(l.size as i64));
+        self.b.emit(dream_ir::Inst::MemSet(to, zero, bytes, l.align.trailing_zeros() as u8));
+        let sig = Sig { params: vec![dream_ir::Param::new(Type::PTR)], rets: [].into(), errs: None, conv: Conv::Dream };
+        let name = Symbol::intern(&t.settled().name());
+        let callee = dream_ir::Callee::Func(self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, crate::c::kept(sig)), args: &[] }).0);
+        self.b.call(callee, &[to], &[]);
+        Place::Mem(d)
     }
     fn refuse_machine(&mut self, span: Span, message: String, note: Option<&str>) {
         self.refuse_foreign(REFUSED, span, message, note);

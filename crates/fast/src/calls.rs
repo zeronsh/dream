@@ -252,7 +252,7 @@ where
         }
         self.settle_args(vals);
         self.moves = moves;
-        let lost = regs.iter().chain(&t.changes).fold(0, |all, r| all | bit(place(*r)));
+        let lost = regs.iter().chain(&t.changes).filter(|r| r.file != dream_asm::File::Mask || M::FILES[2] > 0).fold(0, |all, r| all | bit(place(*r)));
         let mut m = self.r.occ & lost;
         while m != 0 {
             let r = M::Reg::new(m.trailing_zeros() as u8);

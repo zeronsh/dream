@@ -297,7 +297,7 @@ impl Machine for Rv64 {
         Self::adds(i) && i.ndefs == 1
     }
     fn of_machine(r: dream_asm::Reg) -> Reg {
-        Reg(r.n + if r.file == dream_asm::File::Vector { 32 } else { 0 })
+        Reg(r.n + [0, 32, 64][r.file as usize])
     }
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {

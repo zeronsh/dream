@@ -92,6 +92,7 @@ pub const SAVED_FLOATS: [Reg; 12] = floats([8, 9, 18, 19, 20, 21, 22, 23, 24, 25
 pub const CALLEE_SAVED_INTS: RegSet = RegSet::of(&SAVED_INTS);
 pub const CALLEE_SAVED_FLOATS: RegSet = RegSet::of(&SAVED_FLOATS);
 const NEVER_WRITTEN: RegSet = RegSet::of(&[Reg::ZERO, Reg::SP, Reg::GP, Reg::TP]);
+pub const PRESERVED: RegSet = CALLEE_SAVED_INTS.union(CALLEE_SAVED_FLOATS);
 pub const CALLER_SAVED: RegSet = RegSet(!(CALLEE_SAVED_INTS.0 | CALLEE_SAVED_FLOATS.0 | NEVER_WRITTEN.0));
 pub const CHAINED: RegSet = RegSet::of(&[Reg::S1, Reg::S2, Reg::S3, Reg::S4, Reg::S5, Reg::S6, Reg::S7, Reg::S8, CTX]);
 pub const fn clobbers(conv: Conv) -> RegSet {

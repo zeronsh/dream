@@ -83,6 +83,7 @@ pub const SAVED_PAIRS: [(Reg, Reg); 9] = [
 pub const CALLEE_SAVED_INTS: RegSet = RegSet(0x3ff << 19 | 1 << 29);
 pub const VECTORS: RegSet = RegSet(!0 << 32);
 pub const CALLEE_SAVED_LOW_HALVES: RegSet = RegSet(0xff << (32 + 8));
+pub const PRESERVED: RegSet = CALLEE_SAVED_INTS.union(CALLEE_SAVED_LOW_HALVES);
 pub const CALLER_SAVED: RegSet = RegSet(!(CALLEE_SAVED_INTS.0 | 1 << 18 | 1 << 31));
 pub const CHAINED: RegSet = RegSet(0xff << 19 | 1 << 28);
 pub const fn clobbers(conv: Conv) -> RegSet {

@@ -1,0 +1,18 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+asm arm64 fn kept(into: ptr<u64>) {
+    str x27, [into]
+    str x28, [into, 8]
+}
+
+asm arm64 fn moved() -> u64 { mov result, x28 }
+
+fn main()
+    needs Out
+{
+    var all = [0u64; 2]
+    kept(addr_of_mut(mut all).cast())
+    Out.println("{all.len} {moved() ^ moved() | 1 != 0}")
+}

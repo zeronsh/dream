@@ -1,0 +1,25 @@
+@trusted
+
+use std.intrinsics.{PRESERVED, addr_of, int_to_ptr, preserved_registers}
+
+const TURNED: u64 = 0xffff_ffff_ffff_ffff
+
+@noinline
+fn lies_below(hidden: u64, registers: view [usize; PRESERVED], from: usize, top: usize) -> i32 {
+    for r in registers { if r as u64 ^ TURNED == hidden { return 1 } }
+    var at = from
+    while at < top {
+        if int_to_ptr<u64>(at).load() ^ TURNED == hidden { return 2 }
+        at += 8
+    }
+    0
+}
+
+@noinline
+fn search(hidden: u64, top: usize) -> i32 {
+    let registers = preserved_registers()
+    let from = addr_of(registers).address() + 8 * PRESERVED
+    lies_below(hidden, registers, from, top)
+}
+
+pub foreign fn finds(hidden: u64, top: usize) -> i32 { search(hidden, top) }

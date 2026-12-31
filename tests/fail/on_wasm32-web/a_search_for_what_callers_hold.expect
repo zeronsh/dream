@@ -1,0 +1,8 @@
+error[E0907]: `preserved_registers` finds nothing in a program for WebAssembly: what its functions hold no other function can read
+  --> tests/fail/on_wasm32-web/a_search_for_what_callers_hold.dream:11:21
+   |
+11 |     let registers = preserved_registers()
+   |                     ^^^^^^^^^^^^^^^^^^^^^
+   = keep a list of the objects that are in use, or search only while no function holds one
+
+1 error; `dream explain E0907` tells more

@@ -332,6 +332,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::Foreign | I::ForeignWaits | I::ForeignVariadic => return self.call_foreign(op, args, l, dst),
             I::ForeignPointer => return self.call_c_pointer(args, l, dst),
             I::Machine | I::MachinePure => return self.call_machine(args, l, dst),
+            I::PreservedRegisters => return self.preserved_registers(l),
             I::ForeignPlace => return self.place_of_c(args, l),
             I::OwnPlace | I::OwnPlaceOfThread => return self.own_place(args, l),
             I::OwnPlacesOfThreads => return self.own_places_of_threads(),
@@ -925,7 +926,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::HeldLoad | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::CardEarly | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::HeldLoad | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::PreservedRegisters | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::CardEarly | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

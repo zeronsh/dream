@@ -209,6 +209,7 @@ dependencies = [
 name = "dream-lower"
 version = "0.3.14-dev"
 dependencies = [
+ "dream-a64",
  "dream-asm",
  "dream-ast",
  "dream-base",
@@ -218,8 +219,10 @@ dependencies = [
  "dream-ir",
  "dream-obj",
  "dream-parse",
+ "dream-rv64",
  "dream-sema",
  "dream-thir",
+ "dream-x64",
 ]
 
 [[package]]

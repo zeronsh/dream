@@ -250,6 +250,20 @@ fn a_library_shows_c_the_bits_that_it_takes() {
 }
 
 #[test]
+fn a_library_finds_what_its_host_holds_in_one_register_alone() {
+    if !has("cc") || cfg!(target_arch = "riscv64") {
+        return skipped("a search through the registers of a program in C", "this system has no cc, or its registers are not named in the program");
+    }
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("searched-{i}"), &repository().join("tests/foreign/library"));
+        let library = format!("libsearched.{SHARED}");
+        good(dream(&dir, &[&["build", "--accept-assume", "searched.dream", "-o", &library], ALL_MODES[i]].concat()), &library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "searched.c", &library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n", "{:?}", ALL_MODES[i]);
+    });
+}
+
+#[test]
 fn a_type_of_a_library_lives_between_the_calls_of_others() {
     if !has("cc") {
         return skipped("libraries and programs with C", "this system has no cc");

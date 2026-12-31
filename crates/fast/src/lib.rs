@@ -510,3 +510,17 @@ where
         self.jump_if(c, l);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::machine::Machine;
+
+    #[test]
+    fn all_that_a_function_gives_back_is_among_the_preserved_registers() {
+        fn left<M: Machine>(listed: u64) -> u64 {
+            assert!(M::CALLEE != 0);
+            (M::CALLEE | (M::GPRS | M::VECS) & !M::CLOBBERS) & !listed
+        }
+        assert_eq!([left::<crate::x64::X64>(dream_x64::abi::PRESERVED.bits()), left::<crate::a64::A64>(dream_a64::abi::PRESERVED.0), left::<crate::rv64::Rv64>(dream_rv64::abi::PRESERVED.0)], [0; 3]);
+    }
+}

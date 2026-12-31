@@ -95,6 +95,7 @@ pub const CTX: Reg = Reg::R15;
 pub const MACHINE_ARGS: [Reg; 2] = [Reg::RDX, Reg::RCX];
 pub const MACHINE_CLOBBERS: RegSet = RegSet::of(&[Reg::RAX, Reg::RCX, Reg::RDX, Reg::RSI]);
 pub const CALLEE_SAVED: RegSet = RegSet::of(&[Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15]);
+pub const PRESERVED: RegSet = CALLEE_SAVED;
 pub const CALLER_SAVED: RegSet = RegSet((1 << Reg::COUNT) - 1 & !CALLEE_SAVED.0 & !(1 << 4));
 
 const SYSV_INT_ARGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];

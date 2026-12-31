@@ -319,6 +319,8 @@ What it cannot check is what the instructions mean: a function that is not `pure
 `@bits(3) kind: u32` in a `foreign struct` is a bit field: `x.kind()` reads it, `x.set_kind(5)` changes it, `Name.new(kind: 5, ..)` fills all; a `ptr<T>?` in it begins as None. The name of a function of C is its address where a `foreign fn(..)` is wanted. A library that leaves its errors by `longjmp`, as libpng and Lua do, is called in `std.c.landing(buffer, || ..)`, which gives `Err(number)` then; what was allocated on the way is lost.
 `std.code` runs code that is written while the program runs: `Code.from(bytes)?` is memory that is never writable and executable at once, `code.change(|to| ..)` writes, `let f: Entry<(i64, i64), i64> = code.entry(at)` and `f.call((1, 2))` call as C does.
 `std.context` is for a library of coroutines: `Room.new(bytes)?` a stack, `room.begin(fn_addr(run), addr_of(run).address())` a flow of control that runs a closure without an end, `switch(from, to, value)` goes on there in a few nanoseconds, in the same thread. First see whether `yield` in a function `-> Iter<T>` or a task of `Io` does.
+A collector that searches the stack asks `std.intrinsics.preserved_registers()` first: `[usize; PRESERVED]`, where a 0 may be an unused place. What a function further up holds across this call is there or on the stack; the stack of a task that waits holds all of its own.
+Do not rely on it alone: the compiler may keep only an address made from that of the object, outside of it, so keep a list of roots too.
 `dream build --emit=asm` shows what became of it, `dream explain E0908` what is refused.", [
         ("if on_arm() { sum_arm", "known while compiling: the other branch is gone"),
         ("in rdx", "where the processor puts the high half"),
