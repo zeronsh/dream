@@ -283,9 +283,16 @@ pub fn proven(program: &str) -> Option<Proven> {
     std::fs::create_dir_all(&place).unwrap();
     let alone = std::fs::File::create(place.join("alone")).unwrap();
     alone.lock().unwrap();
-    let copy = place.join(folder);
-    let _ = std::fs::remove_dir_all(&copy);
-    copy_folder(&repository().join(folder), &copy);
+    let again = |folder: &Path| {
+        let _ = std::fs::remove_dir_all(place.join(folder));
+        copy_folder(&repository().join(folder), &place.join(folder));
+    };
+    static PACKAGES: std::sync::Once = std::sync::Once::new();
+    PACKAGES.call_once(|| {
+        std::fs::write(place.join("dream.toml"), "[workspace]\nmembers = [\"packages\", \"examples\"]\n").unwrap();
+        again(Path::new("packages"));
+    });
+    again(folder);
     let program = place.join(program).to_str().unwrap().to_owned();
     Some(Proven { cache: format!("--cache={}", place.join("store").to_str().unwrap()), program, _alone: alone })
 }
