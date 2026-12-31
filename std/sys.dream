@@ -10,7 +10,6 @@ use std.freebsd
 use std.memory.{aligned, aligned_to, inside, lasting, lent, mine, owned, ready}
 use std.paging
 use std.room.Space
-use std.rt.refuse
 use std.android
 use std.vdso.{ask_kernel, core_here, read_clock, told_at_start}
 use std.wasi
@@ -440,7 +439,7 @@ fn quietly(act: fn() -> isize) -> isize {
 pub fn close(fd: usize) -> isize {
     const IS_NOT_OPEN: isize = -9
     let answer = close_given(fd)
-    if for_debug() && answer == IS_NOT_OPEN { refuse("std closes a file that is not open") }
+    if for_debug() && answer == IS_NOT_OPEN { panic("std closes a file that is not open") }
     answer
 }
 
@@ -806,7 +805,7 @@ fn taken_back(answer: isize) -> isize {
 
 @noinline
 fn good(answer: isize) -> isize {
-    if answer < 0 { refuse("the system keeps memory that std gives back") }
+    if answer < 0 { panic("the system keeps memory that std gives back") }
     answer
 }
 
@@ -818,6 +817,13 @@ pub fn unmap(at: usize, bytes: usize) -> isize
     if on_wasm() || on_bare() { return wasm.unmap(at, bytes) }
     if on_windows() { return taken_back(windows.unmap(at, bytes)) }
     taken_back(unmap_pages(at, bytes))
+}
+
+@inline
+pub fn unmap_rest(at: usize, bytes: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), bytes)
+{
+    if on_wasm() || on_bare() || on_windows() { unmap(at, bytes) } else { unmap_pages(at, bytes) }
 }
 
 pub const NOT_ASKED: u32 = 0
@@ -990,9 +996,9 @@ pub fn forget_pages(at: usize, bytes: usize) {
     if on_windows() {
         windows.renew_pages(at, bytes)
     } else if on_bsd() {
-        taken_back(short(c_call("madvise", at, bytes, 5, 0, 0, 0)))
+        c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
-        taken_back(linux(28, at, bytes, 4, 0, 0, 0))
+        linux(28, at, bytes, 4, 0, 0, 0)
     }
 }
 
@@ -1013,7 +1019,7 @@ pub fn fill_pages(at: usize, bytes: usize)
 pub fn leave_pages(at: usize, bytes: usize) {
     if !on_windows() { return forget_pages(at, bytes) }
     let (at, bytes) = whole_pages(at, bytes)
-    if bytes != 0 { taken_back(windows.forget_pages(at, bytes)) }
+    if bytes != 0 { windows.forget_pages(at, bytes) }
 }
 
 @inline
