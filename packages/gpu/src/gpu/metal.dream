@@ -2254,7 +2254,10 @@ fn give_bytes(encoder: MTLComputeCommandEncoder, bytes: [u8], at: usize)
     needs Foreign
 {
     if is_ready(bytes) { return encoder.setBytes(slice_ptr(bytes), bytes.len, at) }
-    if bytes.len <= 16 { return encoder.setBytes(slice_ptr(padded<16>(bytes)), 16, at) }
+    if bytes.len <= 16 {
+        let few = padded<16>(bytes)
+        return encoder.setBytes(slice_ptr(few), 16, at)
+    }
     let all = padded<BY_VALUE>(bytes)
     encoder.setBytes(slice_ptr(all), max(bytes.len + 15 & ~15, 16), at)
 }
@@ -2531,7 +2534,10 @@ impl Pass {
     {
         let give = |from: ptr<u8>, size: usize| self.set_bytes(side, from, size, at)
         if is_ready(bytes) { return give(slice_ptr(bytes), bytes.len) }
-        if bytes.len <= 16 { return give(slice_ptr(padded<16>(bytes)), 16) }
+        if bytes.len <= 16 {
+            let few = padded<16>(bytes)
+            return give(slice_ptr(few), 16)
+        }
         let all = padded<BY_VALUE>(bytes)
         give(slice_ptr(all), max(bytes.len + 15 & ~15, 16))
     }

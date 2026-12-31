@@ -633,16 +633,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.global_const((d, args, WHOLE), l)
     }
+    pub fn constant_where_it_lies(&mut self, d: DefId, args: Tys, l: Lay) -> Place {
+        let (d, args) = self.cx.given(d, args);
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if l.zero() { self.global_const((d, args, WHOLE), l) } else { Place::Mem(self.const_lies((d, args, WHOLE), l)) }
+    }
     fn global_const(&mut self, key: (DefId, Tys, u32), l: Lay) -> Place {
         if l.zero() {
             return if l.ssa { Self::unit() } else { Place::Mem(Addr::ptr(self.b.iconst(self.b.pointer(), l.align as i64))) };
         }
+        let a = self.const_lies(key, l);
+        if l.ssa { Place::Val(self.load_all(a, l)) } else { Place::Mem(a) }
+    }
+    fn const_lies(&mut self, key: (DefId, Tys, u32), l: Lay) -> Addr {
         let g = global_of(self.cx, key, l.ty, self.b.span).unwrap_or_else(|| {
             self.errors += 1;
             self.cx.global(Global { zeroed: l.size, align_log2: l.align.trailing_zeros() as u8, ..Global::default() })
         });
-        let a = Addr::global(g);
-        if l.ssa { Place::Val(self.load_all(a, l)) } else { Place::Mem(a) }
+        Addr::global(g)
     }
     pub fn comptime(&mut self, e: ExprId, l: Lay) -> Place {
         if let Some(v) = self.const_int(e) {

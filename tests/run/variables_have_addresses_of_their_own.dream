@@ -1,0 +1,91 @@
+@trusted
+
+use std.memory.inside
+use std.intrinsics.{addr_of, addr_of_mut, slice_ptr}
+
+struct Pair { a: usize, b: [usize; 4] }
+
+const TABLE: [usize; 4] = [1, 2, 3, 4]
+
+const LIMIT: usize = 77
+const SHARE: f64 = 0.5
+const BIG: Pair = Pair { a: 6, b: [5; 4] }
+const PAIRS: [Pair; 2] = [Pair { a: 8, b: [9; 4] }, Pair { a: 10, b: [11; 4] }]
+const NAMED: (str, u32) = ("name", 12)
+
+struct Failed { at: usize }
+
+@noinline
+fn limit() -> ptr<usize> { addr_of(LIMIT) }
+
+@noinline
+fn share() -> ptr<f64> { addr_of(SHARE) }
+
+@noinline
+fn part() -> ptr<usize> { addr_of(BIG.a) }
+
+@noinline
+fn all_of() -> ptr<Pair> { addr_of(BIG) }
+
+@noinline
+fn far_in(i: usize) -> ptr<usize> { addr_of(PAIRS[i % 2].b[i % 4]) }
+
+@noinline
+fn second() -> ptr<u32> { addr_of(NAMED.1) }
+
+@noinline
+fn overwrites(n: usize) -> usize {
+    let all = [n; 90]
+    all[n % 90] + slice_ptr(all).add(n % 7).load()
+}
+
+fn stops(n: usize) -> usize
+    fails Failed
+{
+    if n > 3 { fail Failed { at: n } }
+    n
+}
+
+fn two() -> (usize, Pair) { (5, Pair { a: 6, b: [7; 4] }) }
+
+fn put(at: ptr<usize>, n: usize)
+    requires inside(at, 1)
+{
+    at.store(n)
+}
+
+fn of_a_parameter(p: Pair) -> usize { addr_of(p.b[2]).load() }
+
+fn sum_of<T>(move items: Iter<T>, read: fn(x: T) -> usize) -> usize {
+    var sum = 0usize
+    for item in move items { sum += read(addr_of(item).load()) }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    var (one, other) = (1usize, Pair { a: 2, b: [3; 4] })
+    put(addr_of_mut(mut one), 10)
+    put(addr_of_mut(mut other.a), 20)
+    put(addr_of_mut(mut other.b[3]), 30)
+    let (n, pair) = two()
+    let whole = other
+    var some: usize? = Some(40)
+    if some is Some(mut x) { put(addr_of_mut(mut x), 50) }
+    var list = [Pair { a: 1, b: [1; 4] }, Pair { a: 2, b: [2; 4] }]
+    for mut x in mut list { put(addr_of_mut(mut x.b[0]), 60) }
+    Out.println("{one} {other.a} {other.b[3]} {addr_of(n).load()} {addr_of(pair.b[1]).load()} {addr_of(whole.a).load()}")
+    let kept = (limit(), share(), part(), all_of(), far_in(3), second())
+    let over = overwrites(3)
+    Out.println("{kept.0.load()} {kept.1.load()} {kept.2.load()} {kept.3.peek().b[1]} {kept.4.load()} {kept.5.load()} {over}")
+    Out.println("{limit() == kept.0} {kept.3.address() == kept.2.address()}")
+    for i in 0usize..2 { Out.print("{addr_of(i).load()} ") }
+    for p in [Pair { a: 3, b: [4; 4] }] { Out.print("{addr_of(p.a).load()} ") }
+    let few = [Pair { a: 5, b: [6; 4] }, Pair { a: 7, b: [8; 4] }]
+    for p in move few { Out.print("{addr_of(p.b[0]).load()} ") }
+    Out.print("{sum_of((1usize..4).iter(), |n| n)} ")
+    let n = stops(9) catch { Failed { at } => addr_of(at).load() }
+    Out.println("{n}")
+    Out.println("{some:?} {list[1].b[0]} {slice_ptr(TABLE).add(2).load()} {of_a_parameter(pair)} {addr_of(TABLE[3]).load()}")
+}

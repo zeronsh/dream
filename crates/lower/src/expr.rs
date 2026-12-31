@@ -912,6 +912,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.eval(a, None);
                 if self.b.dead() { self.dead_place(want) } else { self.through_to(p, l, Some(want.ty)).0 }
             }
+            ExprKind::Const(d, args) if self.laid == Some(e) => {
+                let args = self.mono_list(args);
+                self.constant_where_it_lies(d, args, want)
+            }
             _ => self.eval(e, None),
         };
         self.b.span = old;

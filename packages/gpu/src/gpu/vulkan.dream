@@ -3880,7 +3880,8 @@ fn begin_rendering(
     needs Foreign
 {
     var plan = plan
-    if depth is Some(depth) { plan.pDepthAttachment = addr_of(depth).address() }
+    let layer = depth else { VkRenderingAttachmentInfo {} }
+    if depth is Some(_) { plan.pDepthAttachment = addr_of(layer).address() }
     calls_of(c).vkCmdBeginRendering.call((list, addr_of(plan)))
 }
 

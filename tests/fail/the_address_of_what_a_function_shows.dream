@@ -142,6 +142,152 @@ fn owners(at: ptr<Named>) -> usize
     }
 }
 
+fn same<A>(a: A) -> A { a }
+
+fn chosen(at: ptr<Big>, i: usize) -> usize
+    requires ready(at, 1)
+{
+    let a = addr_of((if i > 0 { near(at) } else { far(at) }).first).address()
+    let b = addr_of((match i { 0 => near(at), _ => at.peek() }).inner.a).address()
+    let c = addr_of(({ let _ = i; at.peek() }).first).address()
+    let d = addr_of((loop { break far(at) }).first).address()
+    a + b + c + d
+}
+
+fn put_together(at: ptr<Big>, home: Home, i: usize) -> usize
+    requires ready(at, 1)
+{
+    let shows = |h: Home| h.big()
+    let a = addr_of((far(at), i).0.first).address()
+    let b = addr_of([far(at)][0].first).address()
+    let c = addr_of(same(far(at)).first).address()
+    let d = addr_of(shows(home).first).address()
+    a + b + c + d
+}
+
+fn named_parts(at: ptr<Big>, i: usize) -> usize
+    requires ready(at, 1)
+{
+    let Big { first, .. } = at.peek()
+    var sum = addr_of(first).address()
+    if (far(at), i) is (v, 3) { sum += addr_of(v.first).address() }
+    if maybe(at) is Some(v) {
+        if Some(v) is Some(w) { sum += addr_of(w.first).address() }
+    }
+    sum
+}
+
+fn parts_of_an_owner(one: ptr<Named>) -> usize
+    requires ready(one, 1)
+{
+    match one.peek() {
+        Named { n, name } => addr_of(n).address() + addr_of(name).address()
+    }
+}
+
+struct Kept { big: view Big, n: usize }
+struct Around { kept: Kept }
+enum Either { One(view Big), Other(usize) }
+
+fn kept_with(at: ptr<Big>) -> Kept
+    requires ready(at, 1)
+{
+    Kept { big: at.peek(), n: 1 }
+}
+
+fn around(at: ptr<Big>) -> Around
+    requires ready(at, 1)
+{
+    Around { kept: kept_with(at) }
+}
+
+fn either(at: ptr<Big>) -> Either
+    requires ready(at, 1)
+{
+    One(at.peek())
+}
+
+fn taken_apart(at: ptr<Big>) -> usize
+    requires ready(at, 1)
+{
+    let Kept { big, n } = kept_with(at)
+    var sum = addr_of(big.first).address()
+    sum += addr_of(n).address()
+    if kept_with(at) is Kept { big: b, n: _ } { sum += addr_of(b.first).address() }
+    let Around { kept: Kept { big: c, .. } } = around(at)
+    sum += slice_ptr(c.all).address()
+    match either(at) {
+        One(b) => sum += addr_of(b.first).address()
+        Other(_) => {}
+    }
+    sum
+}
+
+fn seen<T>(move items: Iter<view T>) -> usize {
+    var sum = 0usize
+    for x in move items { sum += addr_of(x).address() }
+    sum
+}
+
+fn in_a_loop(all: [Big; 2], some: Vec<Big>) -> usize {
+    var sum = 0usize
+    for x in all { sum += addr_of(x).address() }
+    for x in all { sum += addr_of(x.first).address() }
+    for x in some { sum += slice_ptr(x.all).address() }
+    for (i, x) in all.iter().enumerate() { sum += addr_of(x.inner.a).address() + i }
+    let it = all.iter()
+    for x in move it { sum += addr_of(x).address() }
+    sum += seen(all.iter())
+    for Big { first, .. } in some { sum += addr_of(first).address() }
+    sum
+}
+
+struct Shelf { all: [Big; 3], list: Vec<Big> }
+struct Some3 { all: [Big] }
+enum Bad { Of([Big]), At(usize) }
+
+impl Shelf {
+    fn items(self) -> [Big] { self.all[..] }
+    fn listed(self) -> [Big] { self.list[..] }
+    fn part(self) -> Some3 { Some3 { all: self.all[..] } }
+    fn some(self) -> [Big]? { Some(self.all[..]) }
+    fn two(self) -> ([Big], usize) { (self.all[..], 2) }
+
+    fn fails_with(self, n: usize) -> usize
+        fails Bad
+    {
+        if n > 2 { fail Bad.Of(self.all[..]) }
+        n
+    }
+}
+
+fn out_of_slices(h: Shelf) -> usize {
+    var sum = 0usize
+    for x in h.items() { sum += addr_of(x).address() }
+    for x in h.listed() { sum += addr_of(x.first).address() }
+    if h.items() is [_, _, x] { sum += addr_of(x).address() }
+    match h.items() {
+        [_, _, x] => sum += addr_of(x).address()
+        _ => {}
+    }
+    let [_, _, y] = h.items() else { return 0 }
+    sum += addr_of(y).address()
+    if h.part() is Some3 { all: [_, _, x] } { sum += addr_of(x).address() }
+    if h.some() is Some([_, _, x]) { sum += addr_of(x).address() }
+    if h.two() is ([_, _, x], _) { sum += addr_of(x).address() }
+    for x in move h.items() { sum += addr_of(x).address() }
+    let kept: Result<usize, Bad> = try h.fails_with(3)
+    sum += kept catch {
+        Bad.Of([_, _, x]) => addr_of(x).address()
+        _ => 0
+    }
+    let last = h.fails_with(3) catch {
+        Bad.Of([_, _, x]) => addr_of(x).address()
+        _ => 0
+    }
+    sum + last
+}
+
 fn main()
     needs Alloc, Out
 {
@@ -151,5 +297,5 @@ fn main()
     small.store(Small {})
     let one = Alloc.alloc(size_of<Named>(), align_of<Named>()).cast<Named>()
     one.store(Named { name: "x".to_string() })
-    Out.println("{owners(one) + kept(big) + fields(big) + items(big, 3) + others(big, small, Home { at: big }) + choices(big) + whole(big) + meant(big)}")
+    Out.println("{out_of_slices(Shelf { all: [Big {}, Big {}, Big {}], list: [Big {}] }) + taken_apart(big) + in_a_loop([Big {}, Big {}], [Big {}]) + chosen(big, 3) + named_parts(big, 3) + parts_of_an_owner(one) + owners(one) + kept(big) + fields(big) + items(big, 3) + others(big, small, Home { at: big }) + choices(big) + whole(big) + meant(big) + put_together(big, Home { at: big }, 3)}")
 }

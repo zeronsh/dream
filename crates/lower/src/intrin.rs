@@ -62,9 +62,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
         if op == I::SlicePtr
             && self.is_of_an_array(args[0])
-            && let Some(call) = self.copied_by_a_call(args[0])
+            && let Some((e, why)) = self.no_place_beneath(args[0])
         {
-            self.refuse_address_of_what_a_call_copied(call);
+            self.refuse_address_of_no_place(e, why);
         }
         let one = |v: Value| Place::Val(Vals::of(&[v]));
         match op {
@@ -227,10 +227,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::AddrOf | I::AddrOfMut => {
                 if let Some(copy) = self.copied_in_registers(args[0]) {
                     self.refuse_address_of_a_copy(copy);
-                } else if let Some(call) = self.copied_by_a_call(args[0]) {
-                    self.refuse_address_of_what_a_call_copied(call);
+                } else if let Some((e, why)) = self.no_place_beneath(args[0]) {
+                    self.refuse_address_of_no_place(e, why);
                 }
-                let (p, al) = self.operand_to(args[0], targs.first().copied());
+                let (p, al) = match self.constant_beneath(args[0]) {
+                    None => self.operand_to(args[0], targs.first().copied()),
+                    laid => {
+                        let old = std::mem::replace(&mut self.laid, laid);
+                        let p = self.place(args[0]);
+                        self.laid = old;
+                        (p, self.lay_of(args[0]))
+                    }
+                };
                 let p = self.settle(p, al);
                 if self.b.dead() {
                     return self.dead_place(l);
@@ -1435,6 +1443,31 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum NoPlace {
+    Value,
+    Field,
+    Name,
+}
+enum NameOf {
+    Let,
+    Part,
+    Error,
+    Loop(IterSource, Mode),
+}
+enum Named {
+    Own,
+    Copy,
+    Part(ExprId),
+}
+
+fn itself(mut t: Ty) -> Ty {
+    while let TyKind::View(of) | TyKind::MutRef(of) = t.kind() {
+        t = of;
+    }
+    t
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn copied_in_registers(&mut self, given: ExprId) -> Option<LocalId> {
         let refers = |t: Ty| matches!(t.kind(), TyKind::View(_) | TyKind::MutRef(_));
@@ -1459,29 +1492,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_named_alone = || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(body.pats[pat].kind, PatKind::Bind { local, .. } if local == l)));
         (local.kind == LocalKind::Param(Mode::Read) || local.kind == LocalKind::Borrow && !is_named_alone()).then_some(l)
     }
-    fn copied_by_a_call(&mut self, given: ExprId) -> Option<ExprId> {
-        let is_written = self.body().exprs[given].span != self.b.span;
-        let mut e = given;
-        while is_written {
-            if self.is_a_view_in_registers(e) || self.is_kept_as_a_view_of_what_is_copied(e) {
-                return Some(e);
-            }
-            let (of, is_a_part) = match self.kind(e) {
-                ExprKind::Field(x, _) | ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::ToView, x) => (x, true),
-                ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } if matches!(self.type_of(x).kind(), TyKind::Array(..)) => (x, true),
-                ExprKind::PropagateOption(x) | ExprKind::PropagateResult { value: x, .. } | ExprKind::Propagate { call: x, .. } => (x, false),
-                ExprKind::ElseOption { value: x, .. } | ExprKind::ElseResult { value: x, .. } | ExprKind::ElseFail { value: x, .. } => (x, false),
-                ExprKind::Local(l) => (self.named_in_a_pattern(l)?, false),
-                ExprKind::Call { callee, .. } => return self.views_what_is_copied(callee).then_some(e),
-                _ => return None,
-            };
-            if is_a_part && self.is_behind_a_pointer(of) {
-                return None;
-            }
-            e = of;
-        }
-        None
-    }
     fn is_of_an_array(&mut self, given: ExprId) -> bool {
         let mut e = given;
         loop {
@@ -1494,54 +1504,60 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
         }
     }
-    fn is_behind_a_pointer(&mut self, e: ExprId) -> bool {
-        match self.type_of(e).kind() {
-            TyKind::MutRef(_) => true,
-            TyKind::View(of) => !self.lay(of).ssa,
-            _ => false,
+    fn no_place_beneath(&mut self, given: ExprId) -> Option<(ExprId, NoPlace)> {
+        if self.body().exprs[given].span == self.b.span {
+            return None;
         }
-    }
-    fn is_a_view_in_registers(&mut self, e: ExprId) -> bool {
-        let itself = |mut t: Ty| {
-            while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
-                t = x;
+        let mut e = given;
+        loop {
+            match self.type_of(e).kind() {
+                TyKind::MutRef(_) => return None,
+                TyKind::View(of) if !self.is_handed_over(of) => return None,
+                _ => {}
             }
-            t
-        };
-        let t = match self.kind(e) {
-            ExprKind::Local(_) | ExprKind::Coerce(..) | ExprKind::Intrinsic { op: I::PtrPeek, .. } => return false,
-            ExprKind::Field(x, i) => {
-                let of = itself(self.type_of(x));
-                if let TyKind::Adt(d, _) = of.kind() {
-                    let of = &self.cx.p.adts[&d];
-                    let is_never_a_view = |t: Ty| !matches!(t.kind(), TyKind::View(_) | TyKind::Param(..) | TyKind::Assoc { .. });
-                    if of.is_enum || is_never_a_view(of.variants[0].fields[i as usize].ty) {
-                        return false;
+            e = match self.kind(e) {
+                ExprKind::Local(l) => match self.beneath_a_name(l, e) {
+                    Named::Own => return None,
+                    Named::Copy => return self.unless_empty(given, e, NoPlace::Name),
+                    Named::Part(from) => from,
+                },
+                ExprKind::Const(..) | ExprKind::Intrinsic { op: I::PtrPeek, .. } => return None,
+                ExprKind::Field(x, i) => {
+                    if self.keeps_a_copy(x, i) {
+                        return self.unless_empty(given, e, NoPlace::Field);
                     }
+                    x
                 }
-                let l = self.lay(of);
-                let Kind::Struct(fields) = &l.kind else { return false };
-                fields[i as usize].lay.ty
-            }
-            ExprKind::Index(x, _) => {
-                let (TyKind::Array(t, _) | TyKind::Slice(t)) = itself(self.type_of(x)).kind() else { return false };
-                t
-            }
-            _ => self.type_of(e),
-        };
-        let TyKind::View(of) = t.kind() else { return false };
-        let l = self.lay(of);
-        l.ssa && !l.zero() && !matches!(of.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Any(_) | TyKind::View(_) | TyKind::MutRef(_))
-    }
-    fn is_kept_as_a_view_of_what_is_copied(&mut self, e: ExprId) -> bool {
-        let ExprKind::Field(x, i) = self.kind(e) else { return false };
-        let mut t = self.type_of(x);
-        while let TyKind::View(of) | TyKind::MutRef(of) = t.kind() {
-            t = of;
+                ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } => match itself(self.type_of(x)).kind() {
+                    TyKind::Array(..) => x,
+                    _ => return None,
+                },
+                ExprKind::Coerce(Coercion::Through | Coercion::VecToSlice | Coercion::StringToStr, _) => return None,
+                ExprKind::Coerce(_, x) => x,
+                _ => return self.unless_empty(given, e, NoPlace::Value),
+            };
         }
-        let TyKind::Adt(d, args) = t.kind() else { return false };
-        let of = &self.cx.p.adts[&d];
-        !of.is_enum && self.is_a_view_of_what_is_copied(of.variants[0].fields[i as usize].ty, args)
+    }
+    fn constant_beneath(&mut self, given: ExprId) -> Option<ExprId> {
+        let mut e = given;
+        loop {
+            e = match self.kind(e) {
+                ExprKind::Const(..) => return Some(e),
+                ExprKind::Field(x, i) if !self.keeps_a_copy(x, i) => x,
+                ExprKind::Index(x, _) if matches!(self.type_of(x).kind(), TyKind::Array(..)) => x,
+                _ => return None,
+            };
+        }
+    }
+    fn unless_empty(&mut self, given: ExprId, e: ExprId, why: NoPlace) -> Option<(ExprId, NoPlace)> {
+        (!self.lay_of(given).zero()).then_some((e, why))
+    }
+    fn is_handed_over(&mut self, t: Ty) -> bool {
+        if matches!(t.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Any(_) | TyKind::View(_) | TyKind::MutRef(_)) {
+            return false;
+        }
+        let l = self.lay(t);
+        l.ssa && !l.zero()
     }
     fn is_a_view_of_what_is_copied(&mut self, t: Ty, args: Tys) -> bool {
         let TyKind::View(x) = t.kind() else { return false };
@@ -1549,62 +1565,141 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if matches!(x.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Any(_) | TyKind::View(_) | TyKind::MutRef(_)) {
             return false;
         }
-        let l = self.cx.layout(x);
-        !l.zero() && (l.ssa || resolve::is_copy(self.cx.p, x))
+        self.is_handed_over(x) || resolve::is_copy(self.cx.p, x)
     }
-    fn named_in_a_pattern(&self, l: LocalId) -> Option<ExprId> {
-        let b = self.body();
-        if !matches!(b.locals[l].kind, LocalKind::Borrow | LocalKind::Var) {
-            return None;
+    fn keeps_a_copy(&mut self, of: ExprId, i: u32) -> bool {
+        let TyKind::Adt(d, args) = itself(self.type_of(of)).kind() else { return false };
+        let of = &self.cx.p.adts[&d];
+        !of.is_enum && self.is_a_view_of_what_is_copied(of.variants[0].fields[i as usize].ty, args)
+    }
+    fn reaches_into_others(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        t.any(&mut |x| match x.kind() {
+            TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. } => true,
+            TyKind::Adt(d, args) if !open.contains(&x) => {
+                open.push(x);
+                self.cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::View(_)) || self.reaches_into_others(self.cx.mono(f.ty, args), open))
+            }
+            _ => false,
+        })
+    }
+    fn beneath_a_name(&mut self, l: LocalId, e: ExprId) -> Named {
+        let kind = self.body().locals[l].kind;
+        if !matches!(kind, LocalKind::Borrow | LocalKind::Var) {
+            return Named::Own;
         }
+        let Some((pat, from, from_a)) = self.pattern_of(l) else { return Named::Own };
+        let written = self.body().pats[pat].ty;
+        let ty_of_all = self.mono(written);
+        if matches!(from_a, NameOf::Let) && self.is_a_variable_beside_others(pat, from, l) {
+            return Named::Own;
+        }
+        let named = self.type_of(e);
+        let ty = itself(named);
+        let is_lent = kind == LocalKind::Borrow || matches!(named.kind(), TyKind::View(_));
+        let is_copied = resolve::is_copy(self.cx.p, ty) || is_lent && self.is_handed_over(ty);
+        let is_an_item_of_its_own = match from_a {
+            NameOf::Loop(IterSource::Range, _) => true,
+            NameOf::Loop(IterSource::Slice | IterSource::Array, Mode::Move) => {
+                let mut list = from;
+                while let ExprKind::Coerce(_, x) = self.kind(list) {
+                    list = x;
+                }
+                !matches!(self.type_of(list).kind(), TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_))
+            }
+            NameOf::Loop(_, Mode::Move) => matches!(written.kind(), TyKind::Param(..)),
+            _ => false,
+        };
+        let is_of_a_value = match from_a {
+            NameOf::Error => !self.reaches_into_others(ty_of_all, &mut vec![]),
+            _ => is_an_item_of_its_own || self.is_made_anew(from),
+        };
+        if kind == LocalKind::Var && !is_copied || is_of_a_value {
+            return Named::Own;
+        }
+        if is_copied { Named::Copy } else { Named::Part(from) }
+    }
+    fn pattern_of(&self, l: LocalId) -> Option<(PatId, ExprId, NameOf)> {
+        let b = self.body();
         let names = |pat: PatId| {
             let mut found = false;
             pat_nodes(b, pat, &mut |p| found |= matches!(b.pats[p].kind, PatKind::Bind { local, .. } if local == l));
             found
         };
-        let of_a_choice = b.exprs.raw.iter().find_map(|x| match x.kind {
-            ExprKind::Is(v, _, pat) if names(pat) => Some(v),
-            ExprKind::Match { scrut, arms, .. } if b.arms[arms].iter().any(|a| names(a.pat)) => Some(scrut),
+        let of_a_let = b.stmts.raw.iter().find_map(|s| match s.kind {
+            StmtKind::Let { pat, init, .. } if names(pat) => Some((pat, init, NameOf::Let)),
             _ => None,
         });
-        of_a_choice.or_else(|| {
-            b.stmts.raw.iter().find_map(|s| match s.kind {
-                StmtKind::Let { pat, init, .. } if !matches!(b.pats[pat].kind, PatKind::Bind { .. }) && names(pat) => Some(init),
-                _ => None,
-            })
+        if let Some((pat, ..)) = of_a_let {
+            return of_a_let.filter(|_| !matches!(b.pats[pat].kind, PatKind::Bind { sub, .. } if sub.is_none()));
+        }
+        b.exprs.raw.iter().find_map(|x| match x.kind {
+            ExprKind::Is(v, _, pat) if names(pat) => Some((pat, v, NameOf::Part)),
+            ExprKind::For { pat, iter, source, mode, .. } if names(pat) => Some((pat, iter, NameOf::Loop(source, mode))),
+            ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().find(|a| names(a.pat)).map(|a| (a.pat, scrut, NameOf::Part)),
+            ExprKind::Catch { value, arms } | ExprKind::CatchResult { value, arms } => b.arms[arms].iter().find(|a| names(a.pat)).map(|a| (a.pat, value, NameOf::Error)),
+            _ => None,
         })
     }
-    fn views_what_is_copied(&mut self, callee: Callee) -> bool {
-        let (def, args) = match callee {
-            Callee::Fn { def, args } => (def, self.mono_list(args)),
+    fn is_a_variable_beside_others(&self, pat: PatId, from: ExprId, l: LocalId) -> bool {
+        let b = self.body();
+        match (b.pats[pat].kind, b.exprs[from].kind) {
+            (PatKind::Bind { local, sub }, _) => local == l && sub.is_none(),
+            (PatKind::Tuple(pats), ExprKind::Tuple(values)) if pats.len() == values.len() => {
+                b.pat_lists[pats].iter().zip(&b.expr_lists[values]).any(|(p, v)| self.is_a_variable_beside_others(*p, *v, l))
+            }
+            _ => false,
+        }
+    }
+    fn is_made_anew(&mut self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Call { callee, .. } => {
+                let given = self.type_of(e);
+                !self.shows_what_it_was_given(callee) && !self.reaches_into_others(given, &mut vec![])
+            }
+            ExprKind::Tuple(all) | ExprKind::Array(all) => {
+                let all = self.body().expr_lists[all].to_vec();
+                all.into_iter().all(|e| self.is_made_anew(e))
+            }
+            ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::VecToSlice, x) | ExprKind::Repeat(x, _) => self.is_made_anew(x),
+            ExprKind::Adt { fields, base, .. } => {
+                let all: Vec<ExprId> = self.body().field_inits[fields].iter().map(|f| f.value).chain(base.is_some().then_some(base)).collect();
+                all.into_iter().all(|e| self.is_made_anew(e))
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Logic(..) | ExprKind::Cast(_) => true,
+            _ => false,
+        }
+    }
+    fn shows_what_it_was_given(&mut self, callee: Callee) -> bool {
+        let def = match callee {
+            Callee::Fn { def, .. } => def,
             Callee::Trait { method, args, .. } => {
                 let args = self.mono_list(args);
-                let Some(found) = self.resolve_trait(method, args) else { return false };
-                found
+                let Some((def, _)) = self.resolve_trait(method, args) else { return true };
+                def
             }
-            Callee::Service { .. } | Callee::Value(_) => return false,
+            Callee::Service { .. } | Callee::Value(_) => return true,
         };
-        let p = self.cx.p;
-        let Some(sig) = p.fns.get(&def) else { return false };
-        let mut is_copied = |t: Ty| self.is_a_view_of_what_is_copied(t, args);
-        sig.ret.any(&mut is_copied) || sig.written.any(&mut is_copied)
+        let Some(sig) = self.cx.p.fns.get(&def) else { return true };
+        self.reaches_into_others(sig.ret, &mut vec![]) || self.reaches_into_others(sig.written, &mut vec![])
     }
-    fn refuse_address_of_what_a_call_copied(&mut self, given: ExprId) {
-        let is_in_registers = self.is_a_view_in_registers(given);
-        let is_a_field = self.is_kept_as_a_view_of_what_is_copied(given);
-        let ty = self.type_of(given);
+    fn refuse_address_of_no_place(&mut self, e: ExprId, why: NoPlace) {
+        let ty = self.type_of(e);
         let ty = self.cx.p.ty_str(ty);
-        let d = if is_in_registers {
-            Diag::error("E0726", self.b.span, format!("a `{ty}` is a copy in registers here, so this is not the address that its owner knows"))
-                .note("a view of a small type without an array is handed over in registers: let the function give a `ptr`, or a `mut`, or take the address where the value lies")
-        } else if is_a_field {
-            Diag::error("E0726", self.b.span, format!("this field keeps a copy, a `{ty}`, so this is not the address that its owner knows"))
-                .note("a field of type `view T` keeps a copy where `T` is `Copy`: keep a `ptr`, or take the address where the value lies")
-        } else {
-            Diag::error("E0726", self.b.span, format!("what this call gives is a copy here, a `{ty}`, so this is not the address that its owner knows"))
-                .note("a function that gives a `view` of what is `Copy` gives a copy of it: let it give a `ptr`, or a `mut`, or take the address where the value lies")
-                .note("where the address of a copy will do, say so with a variable of its own: `let own = ..`")
+        let (what, notes) = match why {
+            NoPlace::Field => (
+                format!("this field keeps a copy, a `{ty}`"),
+                ["a field of type `view T` keeps a copy where `T` is `Copy`, or small and without an array: keep a `ptr`, or take the address where the value lies", ""],
+            ),
+            NoPlace::Name => (
+                format!("this name is a copy of a part, a `{ty}`"),
+                ["what a pattern names is a copy where it is `Copy`, or small and without an array: take the address of the part itself, `addr_of(p.peek().part)`, or bind it with `mut`", "where the address of a copy will do, say so with a variable of its own: `let own = ..`"],
+            ),
+            NoPlace::Value => (
+                format!("this is a value and no place, a `{ty}`"),
+                ["what a call, an `if`, a `match` or a block gives lies in a place of its own, also a `view T` where `T` is `Copy`, or small and without an array: let a function give a `ptr`, or a `mut`, or take the address where the value lies, `addr_of(p.peek().part)`", "where the address of a copy will do, say so with a variable of its own: `let own = ..`"],
+            ),
         };
+        let d = notes.into_iter().filter(|n| !n.is_empty()).fold(Diag::error("E0726", self.b.span, format!("{what}, so this is not the address that its owner knows")), |d, n| d.note(n));
         self.errors += 1;
         self.cx.error_once(d);
     }
