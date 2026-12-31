@@ -1,8 +1,9 @@
-use crate::cx::Cx;
+use crate::cx::{Cx, Part};
 use crate::homes::{Home, Record};
 use crate::layout::{Kind, Lay, Tag};
-use dream_ir::Module;
+use dream_ir::{FuncId, Module};
 use dream_thir::{DefId, FloatTy, Ty, TyKind};
+use std::sync::OnceLock;
 
 const MOST_ITEMS: usize = 8;
 const MOST_TEXT: usize = 80;
@@ -16,9 +17,32 @@ pub trait Memory {
 }
 
 pub struct Recorded<'a> {
-    pub(crate) cx: Cx<'a>,
+    cx: Cx<'a>,
+    made: Vec<OnceLock<Option<Made>>>,
+}
+
+pub struct Made {
     pub module: Module,
-    pub records: Vec<Option<Box<Record>>>,
+    pub record: Box<Record>,
+}
+
+impl<'a> Recorded<'a> {
+    pub(crate) fn new(cx: Cx<'a>) -> Recorded<'a> {
+        let made = (0..cx.inst_count()).map(|_| OnceLock::new()).collect();
+        Recorded { cx, made }
+    }
+
+    pub fn of(&self, f: FuncId) -> Option<&Made> {
+        self.made[f.0 as usize].get_or_init(|| dream_base::crash::catch(|| self.make(f)).ok().flatten()).as_ref()
+    }
+
+    fn make(&self, f: FuncId) -> Option<Made> {
+        let key = self.cx.inst_of(f).key;
+        let mut compiled = crate::entry::compile(&self.cx, &mut Default::default(), key);
+        let mut record = compiled.record.take()?;
+        record.wraps = !matches!(key.part, Part::Fn | Part::Lent | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
+        Some(Made { module: crate::alone(&self.cx, f, compiled)?, record })
+    }
 }
 
 impl Recorded<'_> {

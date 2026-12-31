@@ -3,7 +3,8 @@ use crate::cached::{STATE, are_of_user, beside, forget_fronts_of_nobody, make_ro
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
 use crate::turns::take_a_free_turn;
-use crate::{fingerprint, foreign};
+use crate::cli::Options;
+use crate::{debugger, fingerprint, foreign};
 use crate::outline::Outline;
 use crate::process::{go_on_apart, start_beside};
 use crate::rebuild::{Pretended, Typical};
@@ -266,6 +267,14 @@ impl State {
         let not_checked = loaded.sources.unread.not_checked;
         State { loaded, checked, first_file, names, written: None, macros, numbers, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], all_roots: hash_of_roots(&roots), roots, given, trails, read, is_from_elsewhere: false, of_another_mode: None }
     }
+    pub fn keep_for_the_debugger(&'static mut self, o: &Options, output: &Path) {
+        if !debugger::watches(o) {
+            return;
+        }
+        let lowered = std::mem::replace(&mut self.lowered, Lowered::Nothing);
+        let Ok(o) = &foreign::formed(o, &self.loaded.asts[self.first_file..], &self.loaded.sources) else { return };
+        debugger::first::keep(o, output, self.checked.program(), &self.loaded.sources, lowered);
+    }
     fn begins_with(&self) -> Hash128 {
         let text = self.roots.first().and_then(|(path, _)| self.loaded.sources.files.iter().find(|f| f.path == *path)).map(|f| &*f.text);
         begins_with(&self.roots, text.unwrap_or_default())
@@ -447,7 +456,7 @@ impl Place {
         self.save_in_its_place(Box::leak(Box::new(state)), process_goes_on, try_out);
     }
 
-    pub fn save_in_its_place(&self, state: &'static mut State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
+    pub fn save_in_its_place(&self, state: &mut State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
         if image::current() != Zone::Kept {
             return;
         }
@@ -471,7 +480,7 @@ impl Place {
         });
     }
 
-    fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> Option<Option<Front>> {
+    fn write(&self, file: &File, path: &Path, state: &mut State, try_out: impl Fn(&mut State, Pretended)) -> Option<Option<Front>> {
         kept::goes_on_apart();
         state.settle();
         dream_base::alloc::wipe_freed();

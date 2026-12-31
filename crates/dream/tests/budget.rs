@@ -1,7 +1,7 @@
 use dream_base::par::par_map;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
 #[path = "common/instructions.rs"]
@@ -842,15 +842,21 @@ fn without_huge_pages(compiler: &mut Command) -> &mut Command {
 
 #[cfg(unix)]
 fn pages_touched(compiler: &mut Command) -> u64 {
+    const FAULTS: usize = 8;
+    let (status, usage) = usage_of(&compiler.spawn().unwrap());
+    assert!(status == 0, "{compiler:?} ends with status {status}");
+    usage[FAULTS] as u64
+}
+
+#[cfg(unix)]
+fn usage_of(child: &Child) -> (i32, [i64; 18]) {
     unsafe extern "C" {
         fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
     }
-    const FAULTS: usize = 8;
-    let child = compiler.spawn().unwrap();
     let (mut status, mut usage) = (0, [0i64; 18]);
     let ended = unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) };
-    assert!(ended == child.id() as i32 && status == 0, "{compiler:?} ends with status {status}");
-    usage[FAULTS] as u64
+    assert!(ended == child.id() as i32, "{ended} ended, not {}", child.id());
+    (status, usage)
 }
 
 #[cfg(target_os = "linux")]
@@ -888,6 +894,42 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
         return told::skipped("memory that is read before it is written", "the system had no page of 2 MB left during the builds or gives none, and with small ones every page is met one by one");
     };
     panic!("a build with eight threads meets {least} pages one by one, more than {ALLOWED}: memory that is read before it is written is a page of zeros that each write copies, and all that lies beside it");
+}
+
+#[cfg(target_os = "linux")]
+const LARGEST: usize = 4;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_test_that_fails_costs_little_more_than_one_that_passes() {
+    compiler();
+    let directory = compiler().place().join("failing");
+    std::fs::create_dir_all(&directory).unwrap();
+    let ran = |name: &str, tests: &str| {
+        std::fs::write(directory.join(name), format!("{}\n{tests}", many_functions(1000))).unwrap();
+        let mut said = String::new();
+        let mut run = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+            let mut child = command.args(["test", "--no-cache", name]).current_dir(&directory).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+            said.clear();
+            std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+            usage_of(&child)
+        };
+        let ((_, usage), instructions) = instructions::counted(&mut run);
+        (said, usage[LARGEST] as u64, instructions)
+    };
+    let passes = ran("passes.dream", "test \"a sum\" {\n    let parts = [unit1(3), 4]\n    expect parts[0] >= 0\n}\n");
+    assert!(passes.0.contains("1 passed, 0 failed"), "{}", passes.0);
+    for (name, tests, shown) in [
+        ("fails.dream", "test \"a sum\" {\n    let parts = [unit1(3), 4]\n    expect parts[1] == 5\n}\n", "parts = ["),
+        ("panics.dream", "test \"a sum\" {\n    let parts = [unit1(3), 4]\n    expect parts[parts.len + unit1(3) as usize * 0] == 5\n}\n", "in test \"a sum\" at panics.dream:"),
+    ] {
+        let fails = ran(name, tests);
+        println!("{name}: {} KB and {:?} instructions, {} KB and {:?} where all is right", fails.1, fails.2, passes.1, passes.2);
+        assert!(fails.0.contains(shown) && fails.0.contains("0 passed, 1 failed"), "{}", fails.0);
+        assert!(fails.1 * 10 < passes.1 * 11, "the report of {name} takes {} KB, a run without one {}", fails.1, passes.1);
+        assert!(fails.2.zip(passes.2).is_none_or(|(f, p)| f * 10 < p * 11), "the report of {name} takes {:?} instructions, a run without one {:?}", fails.2, passes.2);
+    }
 }
 
 #[cfg(target_os = "linux")]

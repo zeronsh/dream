@@ -1,19 +1,17 @@
+use super::first::First;
 use super::machine::{self, BREAK, LONGEST_PROLOGUE, Registers, SLOTS_BELOW_CFA};
 use super::system::{Memory, slide};
-use crate::cli::{Command, Options};
-use crate::driver::{Project, Proofs, lower_options, prove_options};
-use crate::library::Library;
-use crate::modules::Loader;
-use dream_base::par::par_map;
 use dream_base::written::base_name;
 use dream_base::{SourceMap, Span};
 use dream_fast::{Origin, Origins, Trap};
 use dream_ir::{Block, FuncId, Function, InstId, Slot, Term};
+use dream_obj::Target;
 use dream_lower::{Home, Inside, Mark, Presence, Memory as _, Record, Recorded, scopes};
 use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Program, StmtKind};
 use dream_x64::obj::Code;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 const MOST_FRAMES: usize = 1 << 21;
 const SAVED: usize = 4096;
@@ -21,8 +19,12 @@ const SAVED: usize = 4096;
 pub struct Tables {
     pub program: &'static Program,
     pub sources: &'static SourceMap,
-    pub recorded: Recorded<'static>,
-    pub code: Vec<Option<(Code, Origins)>>,
+    recorded: Recorded<'static>,
+    order: Vec<FuncId>,
+    places: HashMap<FuncId, usize>,
+    code: Vec<OnceLock<Option<(Code, Origins)>>>,
+    target: Target,
+    is_before_avx: bool,
     placed: Vec<(u64, u64, Option<FuncId>)>,
 }
 
@@ -80,41 +82,30 @@ pub struct Stop {
 }
 
 impl Tables {
-    pub fn of(o: &Options, text: &[(String, u64, u64)]) -> Option<Tables> {
-        let library = Library::std().ok()?;
-        let project = Project::locate(o).ok()?;
-        let files = project.files(o).ok()?;
-        let store = project.store(o);
-        let library = if project.reads_std(o) { Library::default() } else { library };
-        let own = library.loaded.asts.len();
-        let names = Box::leak(Box::new(library.names));
-        let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded).with_packages(o.access());
-        loader.load(&files, &[]).ok()?;
-        let loaded = Box::leak(Box::new(loader.loaded));
-        dream_expand::expand_with(&mut loaded.asts, &mut loaded.sources, names, Default::default());
-        let sources = &loaded.sources;
-        let o = &crate::foreign::formed(o, &loaded.asts[own..], sources).ok()?;
-        let first = library.checked.program().defs.len();
-        let options = dream_sema::Options { tested_files: if o.command == Command::Test { files.len() } else { 0 }, ..Default::default() };
-        let (checked, _) = dream_sema::check_by_owner(library.checked, &loaded.asts, sources, options);
-        let checked = Box::leak(Box::new(checked));
-        let program = checked.program_mut();
-        program.std_is_built_in = loaded.std_is_built_in;
-        let users: Vec<DefId> = program.defs.ids().skip(first).collect();
-        dream_borrow::check_tracked(program, &users);
-        let proofs = store.as_ref().map(Proofs);
-        dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|_, _| false, proofs.as_ref().map(|c| c as _), None);
-        let program: &'static Program = program;
-        let recorded = dream_lower::lower_recorded(program, Box::leak(Box::new(dream_prove::OnDemand::new(program))), sources, lower_options(o, program))?;
-        let module = &recorded.module;
-        let code: Vec<_> = par_map(module.bodies.len(), 8, |i| {
-            let id = FuncId(i as u32);
-            module.bodies[id].as_ref().filter(|_| recorded.records[i].is_some()).map(|f| dream_fast::compile_with_origins(o.target, module, id, f, crate::generate::is_before_avx(o)))
-        });
-        let known: HashMap<&str, FuncId> = module.decls.iter_enumerated().filter(|(id, _)| code[id.0 as usize].is_some()).map(|(id, d)| (&*d.name, id)).collect();
+    pub fn of(first: First, text: &[(String, u64, u64)]) -> Tables {
+        let First { program, sources, module, kept, options, target, is_before_avx } = first;
+        let order = kept.functions(&module);
+        let known: HashMap<&str, FuncId> = module.decls.iter().zip(&order).map(|(d, f)| (&*d.name, *f)).collect();
         let mut placed: Vec<(u64, u64, Option<FuncId>)> = text.iter().filter(|t| t.2 > 0).map(|(n, a, l)| (*a, *l, known.get(n.as_str()).copied())).collect();
         placed.sort();
-        Some(Tables { program, sources, recorded, code, placed })
+        drop(known);
+        let recorded = kept.recorded(module, program, Box::leak(Box::new(dream_prove::OnDemand::new(program))), sources, options);
+        let code = order.iter().map(|_| OnceLock::new()).collect::<Vec<_>>();
+        let places = order.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+        Tables { program, sources, recorded, order, places, code, target, is_before_avx, placed }
+    }
+
+    fn compiled(&self, f: FuncId) -> Option<&(Code, Origins)> {
+        let made = || {
+            let module = &self.recorded.of(f)?.module;
+            let body = module.bodies[FuncId(0)].as_ref()?;
+            Some(dream_fast::compile_with_origins(self.target, module, FuncId(0), body, self.is_before_avx))
+        };
+        self.code[*self.places.get(&f)?].get_or_init(made).as_ref()
+    }
+
+    fn lowered(&self, f: FuncId) -> Option<&Function> {
+        self.recorded.of(f)?.module.bodies[FuncId(0)].as_ref()
     }
 
     pub fn start_of(&self, f: FuncId) -> Option<u64> {
@@ -122,7 +113,7 @@ impl Tables {
     }
 
     pub fn is_current(&self, f: FuncId, memory: &Memory) -> bool {
-        let (Some(at), Some((code, _))) = (self.start_of(f), &self.code[f.0 as usize]) else { return true };
+        let (Some(at), Some((code, _))) = (self.start_of(f), self.compiled(f)) else { return true };
         let mut now = vec![0; code.bytes.len()];
         if !memory.read(at, &mut now) {
             return false;
@@ -160,7 +151,7 @@ impl Tables {
         {
             let offset = (r.pc() - start) as u32;
             let mut read = [0; LONGEST_PROLOGUE];
-            let code = match f.and_then(|f| self.code[f.0 as usize].as_ref()) {
+            let code = match f.and_then(|f| self.compiled(f)) {
                 Some((code, _)) => &code.bytes[..],
                 None => {
                     let read = &mut read[..LONGEST_PROLOGUE.min(len as usize)];
@@ -170,7 +161,7 @@ impl Tables {
                     read
                 }
             };
-            let unframed = f.and_then(|f| self.code[f.0 as usize].as_ref()).map_or(&[][..], |c| &c.0.unframed);
+            let unframed = f.and_then(|f| self.compiled(f)).map_or(&[][..], |c| &c.0.unframed);
             let inside = !unframed.iter().any(|u| (u.0..u.1).contains(&offset));
             let layout = machine::layout(&r, code, offset as usize, inside);
             out.push(Frame { pc: r.pc() + (out.is_empty() as u64), sp: r.sp(), cfa: layout.cfa });
@@ -190,9 +181,9 @@ impl Tables {
 
     pub fn places(&self, frame: &Frame) -> Vec<Place> {
         let Some((f, offset)) = self.find(frame.pc - 1) else { return vec![] };
-        let (Some((_, origins)), Some(record)) = (&self.code[f.0 as usize], &self.recorded.records[f.0 as usize]) else { return vec![] };
+        let (Some((_, origins)), Some(record)) = (self.compiled(f), self.recorded.of(f).map(|m| &m.record)) else { return vec![] };
         let k = origins.places.partition_point(|p| p.0 <= offset);
-        let body = self.recorded.module.bodies[f].as_ref().unwrap();
+        let Some(body) = self.lowered(f) else { return vec![] };
         let (mut inside, mut at) = match k.checked_sub(1).map(|k| origins.places[k].1) {
             None => (0, Span::NONE),
             Some(Origin::Inst(i)) => (record.insts.get(i.0 as usize).copied().unwrap_or(0), body.spans[i]),
@@ -213,10 +204,9 @@ impl Tables {
 
     pub fn stops(&self, wanted: impl Fn(&Inside, Moment) -> bool) -> Vec<Stop> {
         let mut found = vec![];
-        for (k, code) in self.code.iter().enumerate() {
-            let function = FuncId(k as u32);
-            let (Some((_, origins)), Some(record), Some(start)) = (code, self.record(function), self.start_of(function)) else { continue };
-            let body = self.recorded.module.bodies[function].as_ref().unwrap();
+        dream_base::par::par_for(self.order.len(), 8, |i| _ = self.compiled(self.order[i]));
+        for function in self.order.iter().copied() {
+            let (Some((_, origins)), Some(record), Some(start), Some(body)) = (self.compiled(function), self.record(function), self.start_of(function), self.lowered(function)) else { continue };
             let seats = seats(body, &origins.places);
             let mut statements: HashMap<DefId, Vec<Span>> = HashMap::new();
             let mut levels: HashMap<(u32, Span), Vec<(u32, Span)>> = HashMap::new();
@@ -339,19 +329,19 @@ impl Tables {
     }
 
     fn slot(&self, frame: &Frame, function: FuncId, slot: Slot) -> Option<u64> {
-        let (code, _) = self.code[function.0 as usize].as_ref()?;
+        let (code, _) = self.compiled(function)?;
         let (offset, _) = code.slots.get(slot.0 as usize).copied().flatten()?;
         Some(if offset >= 0 { frame.sp } else { frame.cfa - SLOTS_BELOW_CFA }.wrapping_add(offset as i64 as u64))
     }
 
     pub fn cause(&self, frame: &Frame) -> Option<Trap> {
         let (f, offset) = self.find(frame.pc - 1)?;
-        let (_, origins) = self.code[f.0 as usize].as_ref()?;
+        let (_, origins) = self.compiled(f)?;
         origins.traps.iter().find(|t| t.at == offset).copied()
     }
 
     pub fn inside(&self, place: &Place) -> &Inside {
-        &self.recorded.records[place.function.0 as usize].as_ref().unwrap().inside[place.inside as usize]
+        &self.recorded.of(place.function).unwrap().record.inside[place.inside as usize]
     }
 
     pub fn body_start(&self, place: &Place) -> Span {
@@ -372,7 +362,7 @@ impl Tables {
     }
 
     pub fn record(&self, f: FuncId) -> Option<&Record> {
-        self.recorded.records[f.0 as usize].as_deref().filter(|r| !r.inside.is_empty())
+        self.recorded.of(f).map(|m| &*m.record).filter(|r| !r.inside.is_empty())
     }
 
     pub fn body(&self, place: &Place) -> Option<&'static Body> {

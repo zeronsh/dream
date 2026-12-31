@@ -122,6 +122,25 @@ fn a_test_that_fails_shows_its_variables_also_while_others_begin() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
+fn a_report_after_an_edit_is_that_of_a_whole_build() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shown-after-an-edit");
+    let _ = std::fs::remove_dir_all(&dir);
+    dream_base::par::par_for(4, 1, |i| {
+        let (name, how) = [("tests", "test tests.dream"), ("panics", "run panics.dream index"), ("generated", "run generated.dream"), ("values", "run values.dream moved")][i];
+        let dir = dir.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = std::fs::read_to_string(cases().join(format!("{name}.dream"))).unwrap();
+        for above in ["", "fn above(x: u32) -> u32 { x }\n\n", "fn above(x: u32) -> u32 {\n    x +% 1\n}\n\n", "fn above(x: u64) -> u64 { x }\n\n"] {
+            std::fs::write(dir.join(format!("{name}.dream")), format!("{above}{text}")).unwrap();
+            let [edited, again, whole] = ["", "", " --no-cache"].map(|cache| ran(&dir, &how.replacen(' ', &format!("{cache} "), 1)).lines().skip(1).filter(|l| !l.starts_with("in main(args = [")).collect::<Vec<_>>().join("\n"));
+            assert!(whole.contains(" = "), "{whole}");
+            assert!(edited == whole && again == whole, "above: {above}\nafter the edit: {edited}\nagain: {again}\nwhole: {whole}");
+        }
+    });
+}
+
+#[test]
 fn a_trace_misses_no_turn_of_a_long_loop() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long-loop");
     std::fs::create_dir_all(&dir).unwrap();
@@ -541,9 +560,8 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }
 
-#[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn the_message_of_a_test_outlives_the_compiler() {
+fn a_test_that_fails_in_a_large_program() -> (PathBuf, Command) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("outlives-the-compiler");
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
@@ -554,18 +572,43 @@ fn the_message_of_a_test_outlives_the_compiler() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
     command.args(["test", "many.dream", "-o"]).arg(&program).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::piped());
     patient::output(command.spawn().unwrap());
+    (program, command)
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_message_of_a_test_outlives_the_compiler() {
+    let (_, mut command) = a_test_that_fails_in_a_large_program();
+    let start = Instant::now();
+    patient::output(command.spawn().unwrap());
+    let (whole, mut told) = (start.elapsed(), 0);
+    for i in 0..120 {
+        let mut child = command.spawn().unwrap();
+        std::thread::sleep(whole * (10 + i % 40) / 50 + whole * (i / 40) / 150);
+        let is_ended = child.try_wait().unwrap().is_none() && Started::by_us(&child).tell(KILL);
+        let said = String::from_utf8(patient::output(child).stderr).unwrap();
+        assert!(!said.contains("FAILED it fails") || said.contains(": expected is_right\n"), "ended: {is_ended}: {said}");
+        told += (is_ended && said.contains("1 passed, 1 failed\n")) as usize;
+    }
+    assert!(told > 0, "no compiler was ended while a test that had failed was looked at");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_message_of_a_test_outlives_the_compiler() {
+    let (program, mut command) = a_test_that_fails_in_a_large_program();
     for _ in 0..3 {
         let mut child = command.spawn().unwrap();
         let start = Instant::now();
-        let (mut looks, mut before) = (0, None);
+        let mut before = None;
         loop {
             if start.elapsed() >= GIVES_UP_AFTER || child.try_wait().unwrap().is_some() {
                 panic!("no test stands still for its report: {}", String::from_utf8_lossy(&patient::output(child).stderr));
             }
-            let is_held = Started::all_of(&program, "").iter().any(|p| cfg!(target_os = "macos") || p.stands_still_after("expected is_right"));
+            let is_held = Started::all_of(&program, "").iter().any(|p| p.stands_still_after("expected is_right"));
             let worked = Started::by_us(&child).worked();
-            (looks, before) = if is_held { (looks + 1, before.or(Some(worked))) } else { (0, None) };
-            if before.is_some_and(|b| if cfg!(target_os = "macos") { looks == 2 } else { worked - b >= Duration::from_millis(30) }) {
+            before = is_held.then(|| before.unwrap_or(worked));
+            if before.is_some_and(|b| worked - b >= Duration::from_millis(30)) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(if is_held { 20 } else { 2 }));

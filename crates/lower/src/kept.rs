@@ -8,7 +8,7 @@ use crate::behind::Pairs;
 use crate::crossing;
 use crate::scan::Scanned;
 use crate::shape::Shapes;
-use crate::{Lowered, Opts, Warnings, in_order, run_all, warnings_of};
+use crate::{Lowered, Opts, Recorded, Warnings, in_order, run_all, warnings_of};
 use dream_obj::Target;
 use dream_borrow::Answers;
 use dream_base::alloc::with_room;
@@ -481,6 +481,25 @@ impl Kept {
         Kept { shared, lang, roles, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, heap: opts.heap, warnings }
     }
 
+    pub fn functions(&self, module: &Module) -> Vec<FuncId> {
+        let mut all: Vec<FuncId> = module.decls.ids().collect();
+        for (i, f) in self.func.iter().enumerate().filter(|f| f.1.is_some()) {
+            all[f.0 as usize] = FuncId(i as u32);
+        }
+        all
+    }
+
+    pub fn recorded<'a>(mut self, mut module: Module, p: &'a Program, bodies: &'a dyn crate::Bodies, sources: &'a SourceMap, opts: Opts) -> Recorded<'a> {
+        let opts = Opts { record: true, heap: self.heap, ..opts };
+        if self.func.is_empty() {
+            self.t.take_globals_of(&mut module);
+        }
+        let lean = Box::leak(Box::new(Lean::new(p, bodies, &opts)));
+        let mut cx = Cx::with(p, lean, sources, opts, self.lang.again(p), self.roles.again(p), self.shared, self.t);
+        (cx.omits.is_on, cx.omits.parks, cx.omits.reached) = (true, true, self.reached);
+        Recorded::new(cx)
+    }
+
     pub fn tests(&self, p: &Program) -> Vec<Test> {
         tests(p, &self.t, |f| if self.func.is_empty() { f } else { self.func[f.0 as usize] })
     }
@@ -634,8 +653,7 @@ impl Kept {
         changed.extend(lawful.iter().chain(&companions).map(|d| Read::summary(*d)).chain(headers.iter().map(|d| Read::closures(*d))));
         let mut t = std::mem::take(&mut self.t);
         let old = module.decls.len();
-        t.behind.get_mut().unwrap().codes_mut().take_out(&mut module.globals.raw);
-        t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
+        t.take_globals_of(module);
         let mut cx = Cx::with(p, &lean, sources, opts, lang, self.roles.again(p), self.shared.clone(), t);
         if opts.heap == OwnHeap::Always && cx.provides_heaps() || cx.lends_texts_anew(&changed) {
             return None;
@@ -817,7 +835,7 @@ impl Kept {
         codes.name_in(&mut globals);
         *cx.t.behind.get_mut().unwrap().codes_mut() = codes;
         module.globals.raw = globals;
+        self.t = std::mem::take(&mut cx.t);
         Some(Again { tests, functions: done, order, renamed, warnings })
     }
-
 }

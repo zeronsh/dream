@@ -9,7 +9,7 @@ use dream_borrow::Answers;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
-use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
+use dream_ir::{FuncId, Global, GlobalId, Module, Sym, Type};
 use dream_obj::{Arch, EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Instead, Read, Reads, note, replay, tracked, unrecorded};
@@ -250,6 +250,10 @@ pub struct Tables {
 impl Tables {
     pub(crate) fn shard(key: &InstKey) -> usize {
         (key.def.0 as usize ^ key.args.len()) % SHARDS
+    }
+    pub(crate) fn take_globals_of(&mut self, module: &mut Module) {
+        self.behind.get_mut().unwrap().codes_mut().take_out(&mut module.globals.raw);
+        self.globals.get_mut().unwrap().list = std::mem::take(&mut module.globals.raw);
     }
     pub(crate) fn instances_of(&self, defs: &[DefId]) -> Vec<FuncId> {
         if defs.is_empty() {

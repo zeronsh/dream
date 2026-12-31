@@ -14,7 +14,7 @@ use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
 use crate::state::{Generated, Lowered, Macros, Renewed, State, imports_of, names_in};
 use crate::timing::Timings;
-use crate::{diagnostics, generate, tested};
+use crate::{debugger, diagnostics, generate, tested};
 use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind, TyId, TyKind, UseTree};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
@@ -34,7 +34,7 @@ use dream_store::Store;
 use dream_thir::DefId;
 use dream_thir::reads::Read;
 use std::io::Read as _;
-use std::mem::Discriminant;
+use std::mem::{Discriminant, ManuallyDrop};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -827,6 +827,13 @@ fn replace(all: &mut Vec<(DefId, Diag)>, again: &[DefId], new: Vec<(DefId, Diag)
     all.extend(new);
 }
 
+fn taken(to_keep: &mut Lowered, (built, lowered): (Built, Lowered)) -> Option<Built> {
+    if matches!(lowered, Lowered::Program(_)) {
+        *to_keep = lowered;
+    }
+    Some(built)
+}
+
 pub struct Job<'a> {
     pub o: &'a Options,
     pub project: &'a Project,
@@ -1115,9 +1122,10 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
+    let to_keep = lowered;
     let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, trails: None };
     if program.main.is_some() != had_main.is_some() {
-        return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
+        return whole.lower(program, noticed, sources, first, timings).map(|b| taken(to_keep, b));
     }
     let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().map(|d| Read::around(*d))).collect();
     if program.main != had_main {
@@ -1130,18 +1138,19 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         diagnostics::separate();
         diagnostics::hold(warnings.into_iter().map(|d| d.settled(sources)).collect(), &real);
     };
-    let Generated { module, code, pieces, lowered, optimized } = match std::mem::replace(lowered, Lowered::Nothing) {
-        Lowered::Program(generated) => Box::leak(generated),
+    let mut generated = match std::mem::replace(to_keep, Lowered::Nothing) {
+        Lowered::Program(generated) => ManuallyDrop::new(generated),
         Lowered::Checked(kept) => {
             if let Some(warnings) = timings.phase("lower", || kept.redo(program, std::mem::take(&mut noticed), sources, o.target, &changed, &headers, &reads, only_bodies)) {
                 tell(warnings);
                 return Ok(Some(Built::Printed));
             }
-            return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
+            return whole.lower(program, noticed, sources, first, timings).map(|b| taken(to_keep, b));
         }
-        Lowered::Nothing => return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0)),
+        Lowered::Nothing => return whole.lower(program, noticed, sources, first, timings).map(|b| taken(to_keep, b)),
     };
 
+    let Generated { module, code, pieces, lowered, optimized } = &mut **generated;
     let place_differs = |at: u32| match (old.loc(at), sources.loc(at)) {
         (Some(a), Some(b)) => a.line != b.line || a.file.path.as_os_str() != b.file.path.as_os_str(),
         (a, b) => a.is_some() != b.is_some(),
@@ -1186,12 +1195,15 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     };
     let made: Result<_, String> = link();
     if made.as_ref().is_ok_and(|m| m.1) {
-        return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
+        return whole.lower(program, noticed, sources, first, timings).map(|b| taken(to_keep, b));
     }
     tell(lowered.warnings);
     let (made, _) = made?;
     if o.command == Command::Test && job.project.is_of_all() {
         timings.phase("tests", || tested::note(o, checked.program(), &lowered.tests, module, code, &made))?;
+    }
+    if debugger::watches(o) {
+        *to_keep = Lowered::Program(ManuallyDrop::into_inner(generated));
     }
     Ok(Some(Built::Program(made)))
 }

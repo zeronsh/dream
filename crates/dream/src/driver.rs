@@ -556,6 +556,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                 } else {
                     place.note_what_was_missed(&state.edited);
                 }
+                state.keep_for_the_debugger(o, &output);
                 return Ok(built);
             }
         }
@@ -587,6 +588,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
                     dream_base::system::leave(0);
                 }
                 timings.phase("keep", || place.save_in_its_place(state, o.command != Command::Build, try_out));
+                state.keep_for_the_debugger(o, &output);
                 return Ok(built);
             }
         }
@@ -660,7 +662,12 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     if let (Ok(Built::Printed), Some(programs), Some(results), None) = (&built, &programs, &mut results, &refresh) {
         built = programs.build(results.checked.program_mut(), &loaded, main, timings);
     }
-    let Some(store) = store else { return built };
+    let Some(store) = store else {
+        if let (Ok(Built::Program(_)), Some(results)) = (&built, results) {
+            keep_for_the_debugger(o, &output, loaded, results);
+        }
+        return built;
+    };
     if refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS && matches!(built, Err(_) | Ok(Built::Nothing))) {
         return built;
     }
@@ -670,7 +677,8 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
         Some(store) => finish(o, built?, store, &keys, program_keys, stamps, &ledgers, read, began, &loaded.sources)?,
         None => built?,
     };
-    if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
+    let Some(results) = results.filter(|_| !diagnostics::found_internal_error()) else { return Ok(built) };
+    if let Some(place) = place {
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: kept.unwrap_or_else(|| proofs::as_they_are(&proofs_files)), read: None });
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
         if refresh.is_some() {
@@ -679,9 +687,21 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
             }
             dream_base::system::leave(0);
         }
-        timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));
+        let state = Box::leak(Box::new(state));
+        timings.phase("keep", || place.save_in_its_place(state, o.command != Command::Build, try_out));
+        state.keep_for_the_debugger(o, &output);
+    } else if matches!(built, Built::Program(_)) {
+        keep_for_the_debugger(o, &output, loaded, results);
     }
     Ok(built)
+}
+
+fn keep_for_the_debugger(o: &Options, output: &Path, loaded: ManuallyDrop<Loaded>, results: Results) {
+    if !debugger::watches(o) {
+        return std::mem::forget(results);
+    }
+    let Results { checked, lowered, .. } = results;
+    debugger::first::keep(o, output, Box::leak(Box::new(checked)).program(), &Box::leak(Box::new(loaded)).sources, lowered);
 }
 
 pub fn tells_of_the_rest(o: &Options) -> bool {
@@ -978,7 +998,7 @@ impl Whole<'_> {
         };
         let tell = |program: &dream_thir::Program| listener.before_proofs.iter().for_each(|tell| tell(program, moves.take()));
         let (built, proofs, lowered, left_out) = self.judged(ledger, program, judge, timings, &mut found, borrow, tell)?;
-        if keep {
+        if keep || matches!(lowered, Lowered::Program(_)) {
             *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
         }
         Ok(built)
@@ -1131,7 +1151,7 @@ impl Whole<'_> {
                 let beside = foreign::written_beside(o, output)?;
                 return Ok((Built::Library([made, header].into_iter().chain(beside).collect()), Lowered::Nothing));
             }
-            Some(lowered) if keep => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
+            Some(lowered) if keep || debugger::watches(o) => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
             lowered => {
                 std::mem::forget((module, code, pieces, lowered, optimized));
                 Lowered::Nothing

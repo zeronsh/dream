@@ -68,7 +68,7 @@ pub use kept::{Checked, Kept, Test};
 pub use lean::needs_no_laws;
 pub use ready::prepared;
 pub use points::{Event, Point, Points};
-pub use show::{Memory, Recorded};
+pub use show::{Made, Memory, Recorded};
 pub use values::{Known as KnownValue, Values};
 use kept::{Known, Numbering};
 use dream_base::progress::{Work, counted};
@@ -178,24 +178,6 @@ fn called_by_nobody(p: &Program) -> Option<Diag> {
 fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
     let nothing = || Diag::error("E0904", dream_base::Span::NONE, "the library has no function that others can call").note("a function leaves a library when it is declared with `pub foreign fn`");
     two_of_one_name(cx, p).or_else(|| cx.exports().next().is_none().then(nothing))
-}
-
-pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let opts = with_own_heap(p, Opts { record: true, ..opts });
-    let mut cx = Cx::new(p, Box::leak(Box::new(lean::Lean::new(p, bodies, &opts))), sources, opts);
-    (cx.omits.is_on, cx.omits.parks) = (true, true);
-    let part = if opts.tests { Part::TestEntry } else { Part::Entry };
-    let def = if opts.tests { DefId::NONE } else { p.main? };
-    let (root, mut bodies) = run_from(&mut cx, InstKey { def, part, args: &[] });
-    let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
-    let Assembled { module, order, .. } = assemble(&cx, bodies, root);
-    let records = order.iter().map(|f| {
-        let mut record = made.remove(f).flatten()?;
-        record.wraps = !matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Lent | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
-        Some(record)
-    });
-    let records = records.collect();
-    Some(Recorded { cx, module, records })
 }
 
 pub(crate) type Warnings = Vec<(FuncId, Diag)>;
@@ -629,6 +611,43 @@ pub(crate) fn say_who_enters(globals: &mut [Global], is_entered: bool) {
     }
 }
 
+fn has_its_own_name(d: &Global) -> bool {
+    d.name == COVER_TABLE || d.name == ORDER_TABLE || dream_ir::TOLD_AT_THE_END.contains(&&*d.name) || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some()
+}
+
+fn declared(cx: &Cx, f: FuncId) -> FuncDecl {
+    let inst = cx.inst_of(f);
+    let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
+    FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: cx.opts.target.is_narrow(), ..cx.attrs_of(f, inst) }, span, given: vec![] }
+}
+
+pub(crate) fn alone(cx: &Cx, f: FuncId, of: Compiled) -> Option<Module> {
+    let Compiled { f: mut body, sigs, .. } = of;
+    cx.t.behind.lock().unwrap().codes().settle(f, &mut body);
+    let (mut functions, mut globals) = (vec![f], vec![]);
+    for s in uses_of(&body) {
+        match s {
+            Sym::Func(f) if !functions.contains(&f) => functions.push(f),
+            Sym::Global(g) if !globals.contains(&g) => globals.push(g),
+            _ => {}
+        }
+    }
+    renumber(&mut body, |s| match s {
+        Sym::Func(f) => functions.iter().position(|x| *x == f).map(|k| Sym::Func(FuncId(k as u32))),
+        Sym::Global(g) => globals.iter().position(|x| *x == g).map(|k| Sym::Global(GlobalId(k as u32))),
+    })?;
+    let mut m = Module { narrow: cx.opts.target.is_narrow(), entry: Some(FuncId(0)), ..Module::default() };
+    sigs.into_iter().for_each(|s| _ = m.sigs.push(s));
+    m.decls = IndexVec::from_raw(functions.iter().map(|f| declared(cx, *f)).collect());
+    m.bodies = IndexVec::from_raw([Some(body)].into_iter().chain(functions.iter().skip(1).map(|_| None)).collect());
+    let list = &cx.t.globals.lock().unwrap().list;
+    for (k, g) in globals.iter().enumerate() {
+        let d = &list[g.0 as usize];
+        m.globals.push(Global { name: if has_its_own_name(d) { d.name.clone() } else { format!("data{k}") }, relocs: vec![], ..d.clone() });
+    }
+    Some(m)
+}
+
 pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     let mut table: Vec<Option<Box<Compiled>>> = (0..cx.inst_count()).map(|_| None).collect();
     for (id, c) in bodies {
@@ -663,9 +682,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     codes.put_into(&kept.iter().map(|g| (*g, &globals[g.0 as usize])).collect::<Vec<_>>());
     let ordered: Vec<(FuncId, Option<Box<Compiled>>)> = order.iter().map(|f| (*f, table[f.0 as usize].take())).collect();
     let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
-        let inst = cx.inst_of(f);
-        let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
-        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..cx.attrs_of(f, inst) }, span, given: vec![] };
+        let decl = declared(cx, f);
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;
         codes.settle(f, &mut body);
@@ -701,7 +718,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || dream_ir::TOLD_AT_THE_END.contains(&&*d.name) || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
+            None if has_its_own_name(&d) => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);

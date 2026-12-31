@@ -11,6 +11,7 @@ mod report;
 #[cfg_attr(target_os = "freebsd", path = "freebsd.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod system;
+pub mod first;
 mod tables;
 mod trace;
 mod tracee;
@@ -83,7 +84,7 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
 pub fn tell_crash(o: &Options) -> Result<ExitCode, String> {
     let told = o.crash.as_ref().and_then(|c| {
         let (registers, memory) = system::handed_over(&c.registers)?;
-        let tables = Tables::of(o, &symbols(&c.program)?)?;
+        let tables = first::tables(o, &c.program)?;
         report::stack(&tables, &registers, &memory)
     });
     let Some(told) = told else { return Ok(ExitCode::FAILURE) };
@@ -106,7 +107,7 @@ impl Observer<'_> {
     fn tables(&mut self) -> Option<&'static Tables> {
         let (o, program) = (self.o, &self.program);
         *self.tables.get_or_insert_with(|| {
-            let made = dream_base::crash::catch(|| Tables::of(o, &symbols(program)?)).ok().flatten();
+            let made = dream_base::crash::catch(|| first::tables(o, program)).ok().flatten();
             made.map(|t| &*Box::leak(Box::new(t)))
         })
     }
@@ -156,7 +157,7 @@ impl Watcher for Observer<'_> {
     fn crashed(&mut self, pid: i32, _signal: i32) {
         let Some(memory) = Memory::of(pid) else { return };
         let r = registers(pid);
-        let beside = if self.tables.is_none() && Library::has_names_already() { system::told_beside(&self.program, &r, &memory) } else { None };
+        let beside = if self.tables.is_none() && !first::is_known(&self.program) && Library::has_names_already() { system::told_beside(&self.program, &r, &memory) } else { None };
         let Some(text) = beside.or_else(|| Some(report::stack(self.tables()?, &r, &memory).unwrap_or(CHANGED.into()))) else { return };
         self.reports.push((pid, text));
     }
