@@ -1502,7 +1502,7 @@ fn joined<U>(move parts: Vec<U>, join: fn(U, U) -> U) -> Option<U> {
 
 test "whatever the limit is, half of what a thread gets for texts is whole pages of 64 KB" {
     var room = 1usize << 23
-    while room < 1 << 40 {
+    while room < usize.MAX / 2 {
         for limit in [room, room + 4096, room / 3 * 2 + 1024] {
             for bytes in [stack_for(limit), with_whole_halves(limit / 2048)] {
                 expect bytes / 2 % 65536 == 0
