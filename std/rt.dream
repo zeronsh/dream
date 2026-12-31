@@ -1315,6 +1315,11 @@ pub fn expect_failed(text: str, left: str, right: str, place: str) {
         this_test_fails("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
     }
     if on_wasm() || on_bare() || interpreted() { return }
+    if on_windows() {
+        note_end(true)
+        failure_is_told()
+        return note_end(false)
+    }
     let ends = fn_addr(end_told_test)
     var before = [0usize; 4]
     let place_of_before = addr_of_mut(mut before).address()
@@ -1327,16 +1332,18 @@ pub fn expect_failed(text: str, left: str, right: str, place: str) {
 fn failure_is_told() { black_box(0usize) }
 
 fn end_told_test() {
-    if test_at_work() != 0 {
-        let (shared, names) = (at_work().peek().shared, at_work().peek().names)
-        let all = tests_at(shared, names)
-        let i = atomic_load(addr_of(at_work().place().now))
-        if i < all.names.len {
-            let place = all.logs.add(i * 3)
-            place.add(2).store(end_of_file(place.load()))
-        }
-    }
+    note_end(true)
     exit(1)
+}
+
+fn note_end(is_over: bool) {
+    if test_at_work() == 0 { return }
+    let (shared, names) = (at_work().peek().shared, at_work().peek().names)
+    let all = tests_at(shared, names)
+    let i = atomic_load(addr_of(at_work().place().now))
+    if i >= all.names.len { return }
+    let place = all.logs.add(i * 3)
+    place.add(2).store(if is_over { end_of_file(place.load()) } else { HAS_NOT_ENDED })
 }
 
 @internal
