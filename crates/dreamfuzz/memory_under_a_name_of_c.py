@@ -3,6 +3,7 @@ import concurrent.futures as cf
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -100,13 +101,156 @@ def program(case):
     body = re.sub(r"GET\((\w+)\)", r"first(\1)", USES[use]).replace("HELD", ty).replace("; ", "\n    ")
     return f"{HEAD}{top}\n@noinline\nfn made(n: usize) -> ({ty}) needs Alloc {{ {value.replace('AT', at)} }}\nfn first(h: {ty}) -> usize {{ {get.replace('X', 'h')} }}\nfn run() -> usize needs Alloc {{\n    {body}\n}}\nfn main() needs Out {{\n    provide Alloc = {ALLOCS[alloc]}\n    Out.println(\"|{{run()}}|\")\n}}\n"
 
+BESIDE_HEAD = """@trusted
+
+use counting.{Counting, ledger}
+use std.intrinsics.addr_of
+
+foreign "c" { type Thing }
+
+const PLACES: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+struct Row { a: usize, all: [usize; 8] }
+const ROW: Row = Row { a: 9, all: [0, 1, 2, 3, 4, 5, 6, 7] }
+struct Held { at: AT }
+struct Named { at: AT, own: String }
+struct Listed { own: Vec<usize>, at: AT }
+struct Around { held: Held, own: String }
+struct Of<T> { at: T, own: String }
+enum Way { One(Named), Two(AT, String), None }
+
+@noinline
+fn text(n: usize) -> String needs Alloc { "a text of its own, number {n}" }
+@noinline
+fn list(n: usize) -> Vec<usize> needs Alloc { (n..n + 4).collect() }
+@noinline
+fn right(at: usize, own: usize, n: usize) -> usize { if at == n && own == 27 { n } else { 1000 + at * 100 + own } }
+@noinline
+fn other(n: usize) -> usize needs Alloc { let a = text(n); let b = list(n); a.len + b[0] - 27 - n }
+"""
+BESIDE_PLACES = {
+    "a place of a constant": "addr_of(PLACES[N]).cast<Thing>()",
+    "a place of a field of a constant": "addr_of(ROW.all[N]).cast<Thing>()",
+    "one of two constants": "(if N % 2 == 1 { addr_of(PLACES[N]) } else { addr_of(ROW.all[N]) }).cast<Thing>()",
+}
+BESIDE = {
+    "a struct with a text": ("Named", "Named { at: AT, own: text(n) }", "right(READ(h.at), h.own.len, n)"),
+    "a struct with a list": ("Listed", "Listed { at: AT, own: list(n) }", "right(READ(h.at), 23 + h.own.len + h.own[3] - n - 3, n)"),
+    "a struct with a struct": ("Around", "Around { held: Held { at: AT }, own: text(n) }", "right(READ(h.held.at), h.own.len, n)"),
+    "a pair": ("(Held, String)", "(Held { at: AT }, text(n))", "right(READ(h.0.at), h.1.len, n)"),
+    "a struct of a type": ("Of<AT_TYPE>", "Of { at: AT, own: text(n) }", "right(READ(h.at), h.own.len, n)"),
+    "an option": ("Option<Named>", "Some(Named { at: AT, own: text(n) })", "if h is Some(x) { right(READ(x.at), x.own.len, n) } else { 2000 }"),
+    "a variant": ("Way", "Way.One(Named { at: AT, own: text(n) })", "match h { Way.One(x) => right(READ(x.at), x.own.len, n), Way.Two(at, own) => 3000, Way.None => 2000 }"),
+    "a variant of two": ("Way", "Way.Two(AT, text(n))", "match h { Way.Two(at, own) => right(READ(at), own.len, n), Way.One(x) => 3000, Way.None => 2000 }"),
+    "a list of them": ("Vec<Named>", "[Named { at: AT, own: text(n) }]", "right(READ(h[0].at), h[0].own.len, n)"),
+}
+BESIDE_USES = {
+    "in its block": "let h = made(3); let o = other(9); first(h, 3) + o",
+    "each turn for itself": "var n = 0usize; for i in 1..6usize { let h = made(i); let o = other(9); if i == 3 { n = first(h, i) + o } }; n",
+    "the best of a loop": "var best = made(1); for i in 2..6usize { let h = made(i); if i == 3 { best = move h } }; let o = other(9); first(best, 3) + o",
+    "written over in a loop": "var h = made(1); for i in 2..4usize { h = made(i) }; let o = other(9); first(h, 3) + o",
+    "returned by another": "let h = passed(3); let o = other(9); first(h, 3) + o",
+    "returned on a way": "let h = either(3); let k = either(1); let o = other(9); first(h, 3) + first(k, 1) + o - 1",
+    "below an inner `provide`": "let n = { provide Alloc = Counting.new(book); let h = made(3); let o = other(9); first(h, 3) + o }; n + other(9)",
+    "made outside of an inner `provide`": "let h = made(3); let n = { provide Alloc = Counting.new(book); let k = made(4); let o = other(9); first(h, 3) + first(k, 4) + o }; n - 4 + other(9)",
+    "each turn below a `provide`": "var n = 0usize; for i in 1..4usize { provide Alloc = Counting.new(book); let h = made(i); n = first(h, i) }; n + other(9)",
+    "in a list": "var all = Vec<HELD>.new(); for i in 1..6usize { all.push(made(i)) }; let o = other(9); let h = all.remove(2); first(h, 3) + o",
+    "handed over": "let n = eaten(made(3), 3); n + other(9)",
+    "handed there and back": "let h = back(made(3)); let o = other(9); first(h, 3) + o",
+    "held by a closure": "let h = made(3); let f = move || first(h, 3); let o = other(9); f() + o",
+    "left early": "early(2) + early(3) - 2 + other(9)",
+}
+
+
+def beside(case, is_twin):
+    place, hold, use = case
+    ty, value, get = BESIDE[hold]
+    kind = "ptr<u8>" if is_twin else "ptr<Thing>"
+    at = BESIDE_PLACES[place].replace("cast<Thing>", "cast<u8>" if is_twin else "cast<Thing>")
+    ty = ty.replace("AT_TYPE", kind)
+    value = value.replace("AT", "(" + at.replace("N", "n") + ")")
+    get = re.sub(r"READ\(([\w.\[\]]+)\)", r"\1.cast<usize>().load()", get)
+    body = BESIDE_USES[use].replace("HELD", ty).replace("; ", "\n    ")
+    head = re.sub(r"\bAT\b", kind, BESIDE_HEAD)
+    return f"""{head}
+@noinline
+fn made(n: usize) -> {ty} needs Alloc {{ {value} }}
+@noinline
+fn first(h: {ty}, n: usize) -> usize {{ {get} }}
+@noinline
+fn passed(n: usize) -> {ty} needs Alloc {{
+    let h = made(n)
+    let o = other(n)
+    if o > 0 {{ return made(o) }}
+    h
+}}
+@noinline
+fn either(n: usize) -> {ty} needs Alloc {{ if n > 2 {{ made(n) }} else {{ passed(n) }} }}
+@noinline
+fn eaten(move h: {ty}, n: usize) -> usize {{ first(h, n) }}
+@noinline
+fn back(move h: {ty}) -> {ty} {{ h }}
+@noinline
+fn early(n: usize) -> usize needs Alloc {{
+    let h = made(n)
+    if n == 2 {{ return first(h, n) }}
+    let k = made(n + 1)
+    first(h, n) + first(k, n + 1) - n - 1
+}}
+@noinline
+fn run(book: Ledger) -> usize needs Alloc {{
+    {body}
+}}
+fn main() needs Out {{
+    let book = ledger()
+    let n = {{
+        provide Alloc = Counting.new(book)
+        run(book)
+    }}
+    Out.println("|{{n}}|{{book.count()}}|")
+}}
+""".replace("{Counting, ledger}", "{Counting, Ledger, ledger}")
+
+
+def one_beside(job):
+    i, case = job
+    said = []
+    for is_twin in (True, False):
+        path = KEEP / f"{i}_{int(is_twin)}" / "main.dream"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(beside(case, is_twin))
+        shutil.copy(ROOT / "crates/dreamfuzz/counting.dream", path.parent)
+        for mode in ("--debug", "--release", "--interp"):
+            got = subprocess.run([DREAM, "run", "--accept-assume", mode, "--no-cache", str(path)], capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short", "DREAM_CLOSES": "always"})
+            text = (got.stdout + got.stderr).decode(errors="replace")
+            codes = re.findall(r"\.dream:\d+:\d+: error (E\d+): (.*)", text)
+            if codes and is_twin:
+                break
+            if codes:
+                return i, case, "REFUSED", " ".join(codes[0])
+            found = re.search(r"\|(\d+)\|(\d+)\|", text)
+            if got.returncode or not found or found[1] != "3":
+                return i, case, "no program" if is_twin else "WRONG", mode + " " + re.sub(r"\s+", " ", text)[-160:]
+            said.append(found[2])
+    if len(said) == 3 and set(said) != {"0"}:
+        return i, case, "WRONG", f"{said} left"
+    if len(said) == 6 and said[:3] != said[3:]:
+        return i, case, "WRONG", f"{said[:3]} left with a pointer to bytes, {said[3:]} with one to a type of C"
+    return i, case, "right" if set(said) == {"0"} else "right, the own part stays with both pointers", str(said[:3])
+
+
 
 def every():
     return [(m, h, u, a) for m in MAKES for h in HOLDS for u in USES for a in ALLOCS if "text" not in u or "text" in h]
 
 
+def every_beside():
+    return [(p, h, u) for p in BESIDE_PLACES for h in BESIDE for u in BESIDE_USES]
+
+
 def one(job):
     i, case = job
+    if case[0] in BESIDE_PLACES:
+        return one_beside(job)
     path = KEEP / f"{i}" / "main.dream"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(program(case))
@@ -124,9 +268,10 @@ def one(job):
 
 
 def main():
-    all_ = list(enumerate(every()))
+    all_ = list(enumerate(every() + every_beside()))
     if len(sys.argv) > 2 and sys.argv[1] == "show":
-        print(program(dict(all_)[int(sys.argv[2])]))
+        case = dict(all_)[int(sys.argv[2])]
+        print(beside(case, len(sys.argv) > 3) if case[0] in BESIDE_PLACES else program(case))
         return
     part, of = (int(x) for x in (os.environ.get("PART") or "0/1").split("/"))
     about = os.environ.get("ABOUT") or ""
@@ -134,6 +279,7 @@ def main():
     with cf.ThreadPoolExecutor(int(os.environ.get("JOBS") or 6)) as pool:
         found = list(pool.map(one, [x for x in all_ if about in ", ".join(x[1])][part::of]))
     print(dict(collections.Counter(x[2] for x in found)))
+    print("the own part stays with both pointers:", dict(collections.Counter(c[1] for _, c, got, _ in found if got.startswith("right, "))))
     for kind in ("WRONG", "REFUSED", "no program", "refused"):
         for (make, use), n in collections.Counter((c[0], c[2]) for _, c, got, _ in found if got == kind).most_common(int(os.environ.get("SHOW") or 20)):
             first = next(x for x in found if x[2] == kind and (x[1][0], x[1][2]) == (make, use))
