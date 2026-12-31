@@ -4,6 +4,7 @@ use crate::iter::IterState;
 use crate::world::{ItemRef, ModId};
 use dream_ast::{Token, TokenKind, VariantShape};
 use dream_base::{FxHashMap, Span, Symbol};
+use dream_parse::word;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -376,6 +377,8 @@ pub struct Variant {
     pub fields: Option<Rc<Vec<Value>>>,
 }
 
+pub const FEW_PIECES: usize = 8;
+
 #[derive(Clone, Copy, Default)]
 pub struct Lead {
     pub nl: bool,
@@ -387,6 +390,41 @@ pub enum Piece {
     Quoted(Token),
     Slice(Tokens, Lead),
     Code(Code, Lead),
+    Part(Code, Lead),
+}
+
+impl Piece {
+    pub fn led_by(&self, lead: Lead) -> Piece {
+        let Lead { nl, ws } = lead;
+        match self {
+            Piece::Token(t) => Piece::Token(Token { nl, ws, ..*t }),
+            Piece::Quoted(t) => Piece::Quoted(Token { nl, ws, ..*t }),
+            Piece::Slice(ts, _) => Piece::Slice(ts.clone(), lead),
+            Piece::Code(c, _) => Piece::Code(c.clone(), lead),
+            Piece::Part(c, _) => Piece::Part(c.clone(), lead),
+        }
+    }
+    fn own_lead(&self) -> Lead {
+        match self {
+            Piece::Token(t) => Lead { nl: t.nl, ws: t.ws },
+            Piece::Slice(ts, _) => {
+                let (at, all) = (ts.lo as usize, &ts.rc.tokens);
+                match (all.get(at), at.checked_sub(1).map(|i| all[i].kind)) {
+                    (Some(t), Some(before)) if !before.is_open() => Lead { nl: t.nl && !continues(before) && !matches!(before, TokenKind::Comma | TokenKind::Semi), ws: t.ws },
+                    _ => Lead { nl: false, ws: true },
+                }
+            }
+            Piece::Part(c, _) => c.rc.first().map_or(Lead::default(), Piece::own_lead),
+            Piece::Quoted(_) | Piece::Code(..) => Lead { nl: false, ws: true },
+        }
+    }
+    fn ends_in_a_quote(&self) -> bool {
+        match self {
+            Piece::Quoted(_) => true,
+            Piece::Code(c, _) | Piece::Part(c, _) => c.rc.last().is_some_and(Piece::ends_in_a_quote),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -395,8 +433,10 @@ pub struct Shape {
     pub sequence: bool,
     pub some: bool,
     partial: bool,
+    torn: bool,
     depth: u32,
     last: Option<TokenKind>,
+    after_word: bool,
     pub tokens: u32,
 }
 impl Shape {
@@ -406,8 +446,10 @@ impl Shape {
         let first = !self.some;
         self.some = true;
         self.tokens = self.tokens.saturating_add(1);
-        self.partial |= first && continues(k) && !matches!(k, Pipe | PipePipe);
+        self.partial |= first && (continues(k) && !matches!(k, Pipe | PipePipe) || matches!(k, Dot | Question | Lt | Gt));
+        let after_word = std::mem::replace(&mut self.after_word, k == Ident && opens_a_value(t.sym()));
         if k.is_close() {
+            self.torn |= self.depth == 0;
             self.depth = self.depth.saturating_sub(1);
             self.last = Some(k);
             return;
@@ -419,6 +461,7 @@ impl Shape {
                 KwLet | KwVar | KwReturn | KwBreak | KwContinue | KwFail | KwYield | KwDefer | KwAssert | KwAssume | KwProvide | KwFn | KwStruct | KwEnum | KwTrait | KwService | KwImpl | KwUse | KwPub | KwConst | KwComptime | KwGhost | KwMacro
                 | KwType | At | KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | KwMut => !member,
                 Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq | ShlEq | ShrEq | PlusWEq | MinusWEq | StarWEq | PlusSEq | MinusSEq => true,
+                KwIf if self.last.is_some_and(ends_a_value) && !after_word => true,
                 _ => t.nl && !first && !continues(k) && !self.last.is_some_and(continues),
             };
             self.operator |= match k {
@@ -434,7 +477,7 @@ impl Shape {
         }
         self.last = Some(k);
     }
-    pub fn join(&mut self, inner: &Shape, lead: Lead, grouped: bool) {
+    fn join(&mut self, inner: &Shape, lead: Lead, grouped: bool) {
         if !inner.some {
             return;
         }
@@ -444,12 +487,30 @@ impl Shape {
             self.partial |= inner.partial && !self.some;
         }
         self.some = true;
-        self.tokens = self.tokens.saturating_add(inner.tokens).saturating_add(2);
+        self.tokens = self.tokens.saturating_add(inner.tokens);
+        self.after_word = inner.after_word && !grouped;
         self.last = Some(if grouped { TokenKind::GroupClose } else { inner.last.unwrap_or(TokenKind::GroupClose) });
     }
-    pub fn group(&self) -> bool {
-        self.operator && !self.sequence && !self.partial && !self.last.is_some_and(continues)
+    fn is_whole(&self) -> bool {
+        self.depth == 0 && !self.torn
     }
+    pub fn group(&self) -> bool {
+        let is_open_ended = |k| continues(k) || matches!(k, TokenKind::Dot | TokenKind::Minus | TokenKind::Bang | TokenKind::Tilde);
+        self.operator && !self.sequence && !self.partial && self.is_whole() && !self.last.is_some_and(is_open_ended)
+    }
+    fn groups(&self, inner: &Shape, lead: Lead) -> bool {
+        inner.group() && (lead.nl || self.after_word || !self.last.is_some_and(ends_a_value))
+    }
+}
+pub fn goes_on(before: &Token) -> bool {
+    ends_a_value(before.kind) && !(before.kind == TokenKind::Ident && opens_a_value(before.sym()))
+}
+fn ends_a_value(k: TokenKind) -> bool {
+    use TokenKind::*;
+    matches!(k, Ident | Int | Float | Str | StrTail | ByteStr | Char | Byte | KwTrue | KwFalse | RParen | RBracket | GroupClose)
+}
+fn opens_a_value(s: Symbol) -> bool {
+    [word::EXPECT, word::VIEW, word::BY, word::ANY, word::ONCE].contains(&s)
 }
 fn continues(k: TokenKind) -> bool {
     use TokenKind::*;
@@ -482,6 +543,27 @@ impl Code {
         shape_of(&mut self.shape, &p, None);
         Rc::make_mut(&mut self.rc).push(p);
     }
+    pub fn is_apart(&self) -> bool {
+        self.shape.is_whole() && !matches!(self.rc.first(), Some(Piece::Code(..) | Piece::Part(..)))
+    }
+    pub fn append(&mut self, more: Code) {
+        use TokenKind::*;
+        let Some(first) = more.rc.first().filter(|_| !more.is_empty()) else { return };
+        if self.is_empty() {
+            *self = more;
+            return;
+        }
+        let mut lead = first.own_lead();
+        lead.nl &= !(matches!(self.shape.last, Some(KwReturn | KwBreak | KwYield)) && self.rc.last().is_some_and(Piece::ends_in_a_quote));
+        if more.rc.len() > FEW_PIECES {
+            return self.push(Piece::Part(more, lead));
+        }
+        for (i, p) in more.rc.iter().enumerate() {
+            let p = if i == 0 { p.led_by(lead) } else { p.clone() };
+            shape_of(&mut self.shape, &p, more.rc.get(i + 1));
+            Rc::make_mut(&mut self.rc).push(p);
+        }
+    }
 }
 fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
     match p {
@@ -493,25 +575,29 @@ fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
             shape.add(t, next)
         }
         Piece::Slice(ts, lead) => {
-            let mut inner = Shape::default();
+            let all = shape.tokens.saturating_add(ts.items().len() as u32);
             let items = ts.items();
             let mut i = 0;
             while i < items.len() {
-                inner.add(&items[i], items.get(i + 1));
-                if items[i].kind.is_open() {
-                    i = ts.close_of(i).max(i + 1);
-                    if i < items.len() {
-                        inner.add(&items[i], None);
-                        i += 1;
-                    }
-                } else {
-                    i += 1;
-                }
+                let t = if i == 0 { Token { nl: lead.nl, ws: lead.ws, ..items[0] } } else { items[i] };
+                shape.add(&t, items.get(i + 1));
+                let close = if t.kind.is_open() { ts.close_of(i) } else { i };
+                i = if close > i && close < items.len() { close } else { i + 1 };
             }
-            inner.tokens = items.len() as u32;
-            shape.join(&inner, *lead, false)
+            shape.tokens = all;
         }
-        Piece::Code(c, lead) => shape.join(&c.shape, *lead, c.shape.group()),
+        Piece::Code(c, lead) if c.shape.is_whole() => {
+            let grouped = shape.groups(&c.shape, *lead);
+            shape.join(&c.shape, *lead, grouped);
+            shape.tokens = shape.tokens.saturating_add(2);
+        }
+        Piece::Part(c, lead) if shape.depth == 0 && c.is_apart() => shape.join(&c.shape, *lead, false),
+        Piece::Code(c, lead) | Piece::Part(c, lead) => {
+            for (i, p) in c.rc.iter().enumerate() {
+                let next = c.rc.get(i + 1);
+                if i == 0 { shape_of(shape, &p.led_by(*lead), next) } else { shape_of(shape, p, next) }
+            }
+        }
     }
 }
 

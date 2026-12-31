@@ -1,0 +1,75 @@
+use std.macros.{Code, Module, Tokens}
+
+macro cut(input: Tokens) -> Code {
+    let at = input[0].text.to_i64().unwrap() as usize
+    let all = input[2..]
+    all[..at].code() + all[at..].code()
+}
+macro renamed(input: Tokens) -> Code {
+    let (from, to, all) = (input[0].text, input[1].code(), input[3..])
+    var out = Code.empty()
+    var start = 0
+    for i in 0..all.len {
+        if all[i].text != from { continue }
+        out += all[start..i].code() + to
+        start = i + 1
+    }
+    out + all[start..].code()
+}
+macro twice(input: Tokens) -> Code {
+    let half = input.len / 2
+    quote { cut! { 2, $(input[..half].code() + input[half..].code()) } }
+}
+macro times_two(input: Tokens) -> Code {
+    let one = input[..1].code() + input[1..].code()
+    quote { $one * 2 }
+}
+macro any_of(input: Tokens) -> Code { input.parts(",").iter().map(|p| p.code()).collect().join("&&") }
+macro default_of(input: Tokens) -> Code {
+    let ty = input[..2].code() + input[2..].code()
+    quote { { let x: $ty = Default.default(); x } }
+}
+macro is_one(input: Tokens) -> Code {
+    let arm = input[2..4].code() + input[4..].code()
+    let value = input[0].code()
+    quote { match $value { $arm => true, _ => false } }
+}
+macro minus(input: Tokens) -> Code {
+    let (one, two) = (input[..1].code(), input[1..].code())
+    let all = quote { $one $two }
+    quote { $all * 10 }
+}
+macro says(input: Tokens) -> Code {
+    var out: Vec<Code> = Vec.new()
+    for i in Module.here().items() {
+        if i.kind != Const { continue }
+        let text = if i.ty is Some(t) { "{i.name}: {t.text}, {t.name}, {t.args.len}" } else { "{i.name}: none" }
+        out.push(quote { Out.println($text) })
+    }
+    out.join("\n")
+}
+
+const SIZES: [usize; 3] = [1, 2, 3]
+const FIRST: Option<(i64, str)> = None
+
+fn id<T>(x: T) -> T { x }
+fn holds(f: fn(i64) -> bool) -> bool { f(2) }
+
+fn main()
+    needs Out
+{
+    let (x, y, no, yes) = (5, 7, false, true)
+    Out.println("{cut! { 2, x * 2 + 1 }} {cut! { 4, x * 2 + 1 }} {cut! { 1, x - 1 - 1 }} {cut! { 2, x - y - 1 }}")
+    Out.println("{cut! { 5, holds(|a| a < 3) }} {cut! { 6, holds(|a| a < 3) }} {cut! { 1, id<i64>(3) + 1 }} {cut! { 3, id<i64>(3) + 1 }}")
+    Out.println("{twice! { x * 2 + 1 }} {twice! { x * twice! { x * 2 + 1 } }} {times_two! { x + 1 }}")
+    Out.println("{renamed! { z x: y - z * z + 1 }} {any_of! { no || yes, yes || no }} {any_of! { yes || yes, no }}")
+    Out.println("{default_of! { Vec<Vec<i64>> }.len} {is_one! { x, 1 | 5 }} {is_one! { y, n if n > 9 }} {minus! { x - 1 }}")
+    let sum = renamed! { z x: {
+        let a = z
+        (a + 1, -z)
+        let b = z
+        -b
+    } }
+    Out.println("{sum}")
+    says! { }
+}

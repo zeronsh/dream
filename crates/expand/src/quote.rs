@@ -21,6 +21,7 @@ pub fn located(c: &Code, span: Span) -> Code {
     let pieces = c.rc.iter().map(|p| match p {
         Piece::Quoted(t) => Piece::Token(Token { lo: span.lo, hi: span.hi, ..*t }),
         Piece::Code(c, lead) => Piece::Code(located(c, span), *lead),
+        Piece::Part(c, lead) => Piece::Part(located(c, span), *lead),
         p => p.clone(),
     });
     Code::new(pieces.collect())
@@ -44,10 +45,7 @@ impl Evaluator<'_> {
         }
     }
     pub fn code_text(&self, c: &Code) -> String {
-        let mut out = vec![];
-        self.lay(c, Lead::default(), &mut out);
-        drop_needless_groups(&mut out);
-        render(&out)
+        render(&self.laid_flat(c))
     }
     pub fn type_text(&self, t: &TypeInfo) -> String {
         render(t.code.items())
@@ -64,7 +62,7 @@ impl Evaluator<'_> {
                 Piece::Token(t) => add(t.span()),
                 Piece::Quoted(_) => {}
                 Piece::Slice(t, _) => add(t.span()),
-                Piece::Code(c, _) => add(self.code_span(c)),
+                Piece::Code(c, _) | Piece::Part(c, _) => add(self.code_span(c)),
             }
         }
         span.unwrap_or(Span::NONE)
@@ -261,7 +259,7 @@ impl Evaluator<'_> {
             Value::Code(c) => c.clone(),
             Value::Tokens(t) => Code::new(vec![Piece::Slice(t.clone(), Lead::default())]),
             Value::Parser(t) => Code::new(vec![Piece::Slice((**t).clone(), Lead::default())]),
-            Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(Token { nl: false, ws: false, ..**t })]),
+            Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(**t)]),
             Value::Type(t) => {
                 let code = self.from_home(&t.code, &t.scope);
                 Code::new(vec![Piece::Slice(taken(code, self.taker()), Lead::default())])
@@ -350,8 +348,12 @@ impl Evaluator<'_> {
         Ok(Value::Code(c))
     }
 
-    fn lay(&self, c: &Code, lead: Lead, out: &mut Vec<Token>) {
-        let mut lead = lead;
+    fn lay(&self, c: &Code, out: &mut Vec<Token>) {
+        let from = out.len();
+        let mut lead = Lead::default();
+        c.rc.iter().for_each(|p| self.lay_piece(p, from, &mut lead, out));
+    }
+    fn lay_piece(&self, p: &Piece, from: usize, lead: &mut Lead, out: &mut Vec<Token>) {
         let put = |out: &mut Vec<Token>, mut t: Token, lead: &mut Lead| {
             t.nl |= lead.nl;
             t.ws |= lead.ws;
@@ -359,52 +361,63 @@ impl Evaluator<'_> {
             out.push(t);
         };
         let edge = |k: TokenKind| Token { ws: false, ..Token::synth(k, sym::EMPTY, quoted(Span::NONE)) };
-        for p in c.rc.iter() {
-            match p {
-                Piece::Token(t) => put(out, *t, &mut lead),
-                Piece::Quoted(t) => {
-                    let at = quoted(t.span());
-                    put(out, Token { lo: at.lo, hi: at.hi, ..*t }, &mut lead)
-                },
-                Piece::Slice(t, l) => {
-                    lead.nl |= l.nl;
-                    lead.ws |= l.ws;
-                    for (i, t) in t.items().iter().enumerate() {
-                        put(out, if i == 0 { Token { nl: false, ws: false, ..*t } } else { *t }, &mut lead);
-                    }
+        match p {
+            Piece::Token(t) => put(out, *t, lead),
+            Piece::Quoted(t) => {
+                let at = quoted(t.span());
+                put(out, Token { lo: at.lo, hi: at.hi, ..*t }, lead)
+            }
+            Piece::Slice(t, l) => {
+                lead.nl |= l.nl;
+                lead.ws |= l.ws;
+                for (i, t) in t.items().iter().enumerate() {
+                    put(out, if i == 0 { Token { nl: false, ws: false, ..*t } } else { *t }, lead);
                 }
-                Piece::Code(inner, l) => {
-                    lead.nl |= l.nl;
-                    lead.ws |= l.ws;
-                    if inner.is_empty() {
-                        continue;
-                    }
-                    if inner.shape.group() {
-                        put(out, edge(TokenKind::GroupOpen), &mut lead);
-                        let at = out.len();
-                        self.lay(inner, Lead::default(), out);
-                        lead_in(&mut out[at..], Lead::default());
+            }
+            Piece::Part(inner, l) => {
+                for (i, p) in inner.rc.iter().enumerate() {
+                    if i == 0 { self.lay_piece(&p.led_by(*l), from, lead, out) } else { self.lay_piece(p, from, lead, out) }
+                }
+            }
+            Piece::Code(inner, l) => {
+                lead.nl |= l.nl;
+                lead.ws |= l.ws;
+                if inner.is_empty() {
+                    return;
+                }
+                let is_a_part = !lead.nl && out[from..].last().is_some_and(goes_on);
+                if inner.shape.group() && !is_a_part {
+                    put(out, edge(TokenKind::GroupOpen), lead);
+                    let at = out.len();
+                    self.lay(inner, out);
+                    lead_in(&mut out[at..], Lead::default());
+                    out.push(edge(TokenKind::GroupClose));
+                } else {
+                    let at = out.len();
+                    self.lay(inner, out);
+                    if at > 0 && out[at - 1].kind == TokenKind::PipePipe && out[at].kind == TokenKind::LBrace {
+                        out[at].ws = false;
+                        out.insert(at, edge(TokenKind::GroupOpen));
                         out.push(edge(TokenKind::GroupClose));
-                    } else {
-                        let at = out.len();
-                        self.lay(inner, Lead::default(), out);
-                        if at > 0 && out[at - 1].kind == TokenKind::PipePipe && out[at].kind == TokenKind::LBrace {
-                            out[at].ws = false;
-                            out.insert(at, edge(TokenKind::GroupOpen));
-                            out.push(edge(TokenKind::GroupClose));
-                        }
-                        let ws = lead.ws || at > 0 && wordlike(out[at - 1].kind) && wordlike(out[at].kind);
-                        lead_in(&mut out[at..], Lead { nl: lead.nl, ws });
-                        lead = Lead::default();
                     }
+                    let ws = lead.ws || at > 0 && wordlike(out[at - 1].kind) && wordlike(out[at].kind);
+                    lead_in(&mut out[at..], Lead { nl: lead.nl, ws });
+                    *lead = Lead::default();
                 }
             }
         }
     }
-    pub fn flatten(&self, c: &Code) -> Vec<Token> {
+    fn laid_flat(&self, c: &Code) -> Vec<Token> {
         let mut out = vec![];
-        self.lay(c, Lead::default(), &mut out);
+        self.lay(c, &mut out);
+        if let (Some(Piece::Token(_)), Some(t)) = (c.rc.first(), out.first_mut()) {
+            (t.nl, t.ws) = (false, false);
+        }
         drop_needless_groups(&mut out);
+        out
+    }
+    pub fn flatten(&self, c: &Code) -> Vec<Token> {
+        let mut out = self.laid_flat(c);
         let n = out.len();
         link_brackets(&mut out, 0..n);
         out
@@ -547,7 +560,7 @@ fn inline(out: &mut Vec<Piece>, inner: Vec<Piece>, lead: Lead) {
             t.nl |= lead.nl;
             t.ws = lead.ws || t.nl;
         }
-        Some(Piece::Slice(_, l) | Piece::Code(_, l)) => {
+        Some(Piece::Slice(_, l) | Piece::Code(_, l) | Piece::Part(_, l)) => {
             l.nl |= lead.nl;
             l.ws = lead.ws || l.nl;
         }

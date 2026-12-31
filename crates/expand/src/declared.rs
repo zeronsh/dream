@@ -185,6 +185,10 @@ impl Scan<'_> {
             KwType => Sort::Alias,
             _ if contextual(self, word::TEST) => Sort::Test,
             _ if contextual(self, word::LAW) => Sort::Law,
+            _ if contextual(self, sym::FOREIGN) && self.toks.get(self.i + 1).is_some_and(|t| t.kind == KwLet) => {
+                self.i += 1;
+                Sort::Other
+            }
             _ => return p,
         };
         self.i += 1;
@@ -208,6 +212,10 @@ impl Scan<'_> {
                 } else {
                     (TokenRange::default(), first)
                 };
+            }
+            Sort::Const | Sort::Other if self.kind() == Colon => {
+                self.i += 1;
+                p.ty = self.part(|p| p.ty().is_ok());
             }
             _ => {}
         }
@@ -453,6 +461,7 @@ impl Evaluator<'_> {
         match i.parts.sort {
             Sort::Struct | Sort::Enum => Value::some(self.type_from_item(i)),
             Sort::Impl => Value::some(self.type_of_tokens(i.toks(), i.parts.ty, &i.scope())),
+            Sort::Const | Sort::Other if !i.parts.ty.is_empty() => Value::some(self.type_of_tokens(i.toks(), i.parts.ty, &i.scope())),
             _ => Value::none(),
         }
     }

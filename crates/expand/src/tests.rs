@@ -624,6 +624,213 @@ fn main() { m! {} }
 }
 
 #[test]
+fn joined_code_has_no_brackets() {
+    expands(
+        r#"
+macro cut(input: Tokens) -> Code { input[..2].code() + input[2..].code() }
+macro listed(input: Tokens) -> Code { [input[..2].code(), input[2..].code()].join("") }
+macro grown(input: Tokens) -> Code {
+    var out = Code.empty()
+    out += input[..2].code()
+    out += input[2..].code()
+    out
+}
+macro turned(input: Tokens) -> Code {
+    let all = quote { a * } + input[2..].code() + quote { - 1 }
+    quote { $all * 2 }
+}
+macro kept(input: Tokens) -> Code { let sum = input.code()
+ quote { a * } + quote { $sum } }
+macro operands(input: Tokens) -> Code { [input.code(), quote { c }].join("*") }
+macro beside(input: Tokens) -> Code { let (one, two) = (input[..1].code(), input[1..].code())
+ quote { $one $two } }
+macro doubled(input: Tokens) -> Code { let (one, two) = (input[..1].code(), input[1..].code())
+ let both = quote { $one $two }
+ quote { $both * 2 } }
+macro arms(input: Tokens) -> Code { let arm = input.code()
+ quote { match a { $arm => 1, _ => 2 } } }
+macro cast(input: Tokens) -> Code { let whole = input.code()
+ quote { $whole < 1 } }
+const a: i32 = 1
+const b: i32 = 2
+const c: i32 = 3
+fn main() {
+    let x = cut! { a * b + c }
+    let x = listed! { a * b + c }
+    let x = grown! { a * b + c }
+    let x = turned! { a * b + c }
+    let x = kept! { b + c }
+    let x = operands! { a + b }
+    let x = beside! { a - 1 }
+    let x = doubled! { a - 1 }
+    let x = arms! { n if n > 3 }
+    let x = cast! { a as i32 }
+}
+"#,
+        &[
+            "a * b + c",
+            "a * b + c",
+            "a * b + c",
+            "(a * b + c - 1) * 2",
+            "a * (b + c)",
+            "(a + b) * c",
+            "a - 1",
+            "(a - 1) * 2",
+            "match a { n if n > 3 => 1, _ => 2 }",
+            "a as i32 < 1",
+        ],
+    );
+}
+
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+    fn expr(&mut self, depth: usize) -> String {
+        if depth == 0 {
+            return ["a", "b", "c", "1", "2.5", "true", "\"x{a + b}y\"", "[1, 2]"][self.roll(8)].into();
+        }
+        let e = |d: &mut Dice| d.expr(depth - 1);
+        match self.roll(16) {
+            0 => format!("{} + {}", e(self), e(self)),
+            1 => format!("{} * {}", e(self), e(self)),
+            2 => format!("{} - {}", e(self), e(self)),
+            3 => format!("({})", e(self)),
+            4 => format!("f({}, {})", e(self), e(self)),
+            5 => format!("g<Vec<Vec<i64>>>({})", e(self)),
+            6 => format!("h(|x| x < ({}))", e(self)),
+            7 => format!("(({}) == -({}))", e(self), e(self)),
+            8 => format!("a.b(\n{},\n{}\n).c?", e(self), e(self)),
+            9 => format!("{{\n let y = {}\n y\n -{}\n}}", e(self), e(self)),
+            10 => format!("if ({}) < ({}) {{ {} }} else {{ {} }}", e(self), e(self), e(self), e(self)),
+            11 => format!("match a {{ Some(n) if n > ({}) => {}, 1..5 | 7 => {}\n _ => {} }}", e(self), e(self), e(self), e(self)),
+            12 => format!("{} || {{ {} }}", e(self), e(self)),
+            13 => format!("({} as Vec<i64>) && !({})", e(self), e(self)),
+            14 => format!("P {{ x: {}, y: a[{}..] }}", e(self), e(self)),
+            _ => format!("{{\n return\n {}\n}}", e(self)),
+        }
+    }
+}
+
+#[test]
+fn code_cut_anywhere_and_joined_is_the_code() {
+    const WAYS: usize = 9;
+    let mut src = String::from(
+        r#"
+comptime fn pieces(input: Tokens) -> Vec<Code> {
+    var ends: Vec<usize> = Vec.new()
+    var i = 0
+    loop {
+        if input[i].text == ";" { break }
+        ends.push((input[i].text.to_i64().unwrap() as usize))
+        i += 1
+    }
+    let all = input[i + 1..]
+    var out: Vec<Code> = Vec.new()
+    var from = 0
+    for end in ends {
+        out.push(all[from..end].code())
+        from = end
+    }
+    out.push(all[from..].code())
+    out
+}
+macro way_0(input: Tokens) -> Code { var out = Code.empty()
+ for p in pieces(input) { out = out + p }
+ out }
+macro way_1(input: Tokens) -> Code { var out = Code.empty()
+ for p in pieces(input) { out += p }
+ out }
+macro way_2(input: Tokens) -> Code { pieces(input).join("") }
+macro way_3(input: Tokens) -> Code { var out = Code.empty()
+ for p in pieces(input).iter().rev() { out = p + out }
+ out }
+macro way_4(input: Tokens) -> Code { let all = pieces(input)
+ let half = all.len / 2
+ all[..half].join("") + all[half..].join("") }
+macro way_5(input: Tokens) -> Code { var out = Code.empty()
+ let all = pieces(input)
+ for i in 0..all.len { out += if i % 3 == 0 && i + 1 < all.len { all[i] + all[i + 1] } else if i % 3 == 1 { Code.empty() } else { all[i] } }
+ out }
+macro way_6(input: Tokens) -> Code { let whole = pieces(input).join("")
+ quote { $whole } }
+macro way_7(input: Tokens) -> Code { let all = pieces(input)
+ all.iter().fold(Code.empty(), |sum, one| (sum + Code.empty()) + (Code.empty() + one)) }
+macro way_8(input: Tokens) -> Code { let at = input.iter().position(|t| t.text == ";").unwrap()
+ var out = Code.empty()
+ for t in input[at + 1..].iter().enumerate() { out += if t.1.text == "a" { t.1.code() } else { input[at + 1 + t.0..at + 2 + t.0].code() } }
+ out }
+fn main() {
+"#,
+    );
+    let mut dice = Dice(std::env::var("DREAM_SEED").map_or(90, |s| s.parse().unwrap()));
+    let mut wanted = vec![];
+    for n in 0..WAYS * 60 {
+        let depth = 1 + n % 3;
+        let e = dice.expr(depth);
+        let count = dream_parse::lexer::lex(&e, 0).tokens.len() - 1;
+        if count < 5 {
+            continue;
+        }
+        let mut cuts: Vec<usize> = (0..if n % 5 == 0 { 12 } else { 1 + dice.roll(4) }).map(|_| dice.roll(count + 1)).collect();
+        cuts.sort();
+        let cuts: String = cuts.iter().map(|c| format!("{c} ")).collect();
+        src += &format!("way_{}! {{ {cuts};", n % WAYS);
+        wanted.push(src.len());
+        src += &format!("{e} }}\n");
+        wanted.push(src.len() - 3);
+    }
+    src += "}\n";
+    let r = run(&[("main", &src)]);
+    assert!(r.out.diags.iter().all(|d| !d.code.starts_with("E031")), "{}", r.out.diags.iter().take(3).map(|d| d.render(&r.sm, false)).collect::<String>());
+    let made: Vec<_> = r.out.expansions.iter().filter(|e| e.file == FileId(0)).collect();
+    assert_eq!(made.len(), wanted.len() / 2);
+    let mut seen = 0;
+    let all = dream_parse::lexer::lex(&src, r.sm.file(FileId(0)).base).tokens;
+    for (made, ends) in made.iter().zip(wanted.chunks(2)) {
+        let start = r.sm.file(FileId(0)).base as usize;
+        let want: Vec<_> = all.iter().filter(|t| t.lo as usize >= start + ends[0] && t.hi as usize <= start + ends[1]).collect();
+        let text = &src[ends[0]..ends[1]];
+        assert_eq!(made.tokens.len(), want.len(), "{text}\n{}", render(&made.tokens));
+        for (i, (m, w)) in made.tokens.iter().zip(want).enumerate() {
+            let before = if i == 0 { None } else { Some(made.tokens[i - 1].kind) };
+            let is_free = before.is_none_or(|k| k.is_open() || dream_parse::binding_strength(k) > 0 || matches!(k, dream_ast::TokenKind::Comma));
+            assert_eq!((m.kind, m.lo, m.hi), (w.kind, w.lo, w.hi), "{text}");
+            assert!(m.kind.is_open() || m.kind.is_close() || m.val == w.val, "{text}");
+            assert!(is_free || m.nl == w.nl && (m.ws || m.nl) == (w.ws || w.nl), "{text}\n{}", render(&made.tokens));
+            seen += 1;
+        }
+    }
+    assert!(seen > 5000, "{seen}");
+}
+
+#[test]
+fn a_constant_tells_its_type() {
+    expands(
+        r#"
+macro types(input: Tokens) -> Code {
+    var all = ""
+    for i in Module.here().items() { if i.kind == Const || i.kind == Other || i.kind == Impl {
+        all = "{all}{i.name}: {if i.ty is Some(t) { t.text } else { "none" }}; "
+        for m in i.items { all = "{all}{m.name}: {if m.ty is Some(t) { t.text } else { "none" }}; " }
+    } }
+    Code.str(all)
+}
+struct Room {}
+const SIZES: [usize; 3] = [1, 2, 3]
+pub const FIRST: Option<Vec<Room>> = None
+foreign let count: u64 = 0
+impl Room { const DOORS: (u8, bool) = (1, true)
+ fn wide(self) -> u32 { 1 } }
+const TOLD: str = types! {}
+"#,
+        &[r#""SIZES: [usize; 3]; FIRST: Option<Vec<Room>>; count: u64; : Room; DOORS: (u8, bool); wide: none; TOLD: str; ""#],
+    );
+}
+
+#[test]
 fn a_token_becomes_code_where_it_stands() {
     expands(
         "macro m(input: Tokens) -> Code { let t = input[0]\n quote { let $t = T.$(t.code()) } }\nfn main() { m! {\n    one\n} }",

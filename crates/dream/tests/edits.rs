@@ -1723,6 +1723,25 @@ fn an_edited_body_reaches_a_macro_that_reads_it_and_no_macro_that_reads_only_nam
 }
 
 #[test]
+fn an_edited_type_of_a_constant_reaches_a_macro_that_reads_it() {
+    let text = "use std.macros.{Code, Module, Tokens}\n\nmacro types(input: Tokens) -> Code {\n    var all: String = \"\"\n    for i in Module.here().items() { if i.kind == Const { if i.ty is Some(t) { all.push_str(\"{i.name}: {t.text} \") } } }\n    Code.str(all)\n}\n\nconst SIZES: {type} = [{value}]\n\nfn main()\n    needs Out\n{\n    Out.println(\"{types! {}}{SIZES[0]}\")\n}\n";
+    let steps = [("[u32; 1]", "1"), ("[u32; 1]", "7"), ("[u64; 1]", "7"), ("[u64; 2]", "7, 8")];
+    let root = fresh("edits-type-of-a-constant");
+    for how in MODES {
+        let dir = root.join(how.join("-"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (ty, value) in steps {
+            save(&dir, &vec![("main.dream".into(), text.replace("{type}", ty).replace("{value}", value))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, {ty}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&root);
+}
+
+#[test]
 fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
     let dir = fresh("edits-told-apart");
     let text = "type Act = move fn(u64) -> u64\n\n{const}@noinline\nfn act(kind: u64, n: u64) -> Act\n    needs Alloc\n{\n    let name = \"the name of {n} is long\"\n    let list = [n, n + 1]\n{arms}    move |x| x + 9\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var sum = 0u64\n    for turn in 0..40u64 {\n        var all: Vec<Act> = (0..12u64).map(|i| act(i, turn)).collect()\n        all.remove(turn as usize % 12)\n        for f in all { sum = sum * 7 % 1_000_003 + f(sum % 100) }\n    }\n    Out.println(\"{{first}}\")\n}\n";

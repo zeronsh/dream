@@ -747,15 +747,23 @@ impl Evaluator<'_> {
             }
             v => (self.to_code(v)?, matches!(v, Value::Code(_))),
         };
-        let mut out = vec![];
+        let is_operator = |p: Option<&Piece>| matches!(p, Some(Piece::Quoted(t)) if t.kind == dream_ast::TokenKind::Dot || dream_parse::binding_strength(t.kind) > 0);
+        let between_operands = is_operator(sep.rc.first()) || is_operator(sep.rc.last());
+        self.charge(v.len() * 48)?;
+        let mut out = Code::default();
         for (i, x) in v.iter().enumerate() {
+            let x = self.to_code(x)?;
+            if sep.is_empty() {
+                out.append(x);
+                continue;
+            }
             if i > 0 {
                 out.push(Piece::Code(sep.clone(), Lead { nl: false, ws }));
             }
-            out.push(Piece::Code(self.to_code(x)?, Lead { nl: false, ws: i > 0 }));
+            let lead = Lead { nl: false, ws: i > 0 };
+            out.push(if between_operands { Piece::Code(x, lead) } else { Piece::Part(x, lead) });
         }
-        self.charge(out.len() * 24)?;
-        Ok(Value::Code(self.within_limits(Code::new(out))?))
+        Ok(Value::Code(self.within_limits(out)?))
     }
 
     fn native_map(&mut self, n: Nat, m: &Rc<Held<Map>>, a: &mut Vec<Value>) -> R<Option<Value>> {

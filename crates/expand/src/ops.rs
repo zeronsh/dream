@@ -79,11 +79,14 @@ impl Evaluator<'_> {
             (BinOp::BitXor, Value::Bool(x), Value::Bool(y)) => Value::Bool(x ^ y),
             (BinOp::Add, Value::Code(mut x), b @ (Value::Code(_) | Value::Tokens(_) | Value::Token(_))) => {
                 let y = self.to_code(&b)?;
-                self.charge(48)?;
+                self.charge(24 + 24 * y.rc.len().min(FEW_PIECES))?;
+                if !y.is_apart() {
+                    self.burn(y.shape.tokens as usize)?;
+                }
                 if Rc::strong_count(&x.rc) > 1 {
                     self.burn(x.rc.len())?;
                 }
-                x.push(Piece::Code(y, Lead { nl: false, ws: true }));
+                x.append(y);
                 let x = self.within_limits(x)?;
                 Value::Code(x)
             }
