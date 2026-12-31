@@ -683,7 +683,7 @@ fn is_v4(a: Address) -> bool {
 
 fn end(fd: i32) {
     forget_fd(fd)
-    sys.close(fd as usize)
+    sys.close_given(fd as usize)
 }
 
 fn end_on_failure(fd: usize, result: isize)

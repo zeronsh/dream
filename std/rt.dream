@@ -615,7 +615,7 @@ fn look_at_output(file: usize, from: usize, to: usize, look: fn([u8])) {
     let at = sys.map_file(file, to)
     if sys.failed(at) { return }
     look(slice_from_raw(int_to_ptr<u8>(at as usize + from), to - from))
-    unmap_memory(at as usize, to)
+    sys.unmap_file(at as usize, to)
 }
 
 fn show_output(file: usize, from: usize, to: usize, json: bool) {

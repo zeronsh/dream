@@ -113,7 +113,7 @@ fn programs_of_c_use_libraries_for_windows() {
     if !is_run {
         skipped("runs of libraries for Windows", "this system has no wine");
     }
-    const LIBRARIES: [(&str, &str); 8] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/windows_library", "peaks"), ("tests/foreign/windows_library", "returns"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
+    const LIBRARIES: [(&str, &str); 9] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "ends"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/windows_library", "peaks"), ("tests/foreign/windows_library", "returns"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
     par_map(MODES.len() * LIBRARIES.len(), 1, |i| {
         let (mode, (from, name)) = (MODES[i / LIBRARIES.len()], LIBRARIES[i % LIBRARIES.len()]);
         let dir = folder(&format!("{name}-on-windows-{}", i / LIBRARIES.len()), &repository().join(from));
@@ -129,6 +129,10 @@ fn programs_of_c_use_libraries_for_windows() {
             "carried" => {
                 c(&["carried.c", "carried.lib", "-o", "carried.exe"]);
                 &[("carried.exe", &["1"])]
+            }
+            "ends" => {
+                c(&["ends.c", "ends.lib", "-o", "ends.exe"]);
+                &[("ends.exe", &["100"])]
             }
             "tally" => {
                 c(&["tally.c", "tally.lib", "-o", "tally.exe"]);

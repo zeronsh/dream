@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_size, foreign,
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_debug, for_size, foreign,
     in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_cores, on_freebsd, on_ios,
     on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish,
     size_of, slice_ptr, switch_stack, syscall, thread_ptr
@@ -10,6 +10,7 @@ use std.freebsd
 use std.memory.{aligned, aligned_to, inside, lasting, lent, mine, owned, ready}
 use std.paging
 use std.room.Space
+use std.rt.refuse
 use std.android
 use std.vdso.{ask_kernel, core_here, read_clock, told_at_start}
 use std.wasi
@@ -437,6 +438,14 @@ fn quietly(act: fn() -> isize) -> isize {
 
 @inline
 pub fn close(fd: usize) -> isize {
+    const IS_NOT_OPEN: isize = -9
+    let answer = close_given(fd)
+    if for_debug() && answer == IS_NOT_OPEN { refuse("std closes a file that is not open") }
+    answer
+}
+
+@inline
+pub fn close_given(fd: usize) -> isize {
     if on_wasm() { return linux(3, fd, 0, 0, 0, 0, 0) }
     if on_windows() { return windows.close(fd) }
     if on_bsd() {
@@ -777,7 +786,12 @@ pub fn tell_of_cut_files() {
 pub fn unmap_file(at: usize, bytes: usize) -> isize
     requires owned(int_to_ptr<u8>(at), bytes)
 {
-    if on_windows() { return windows.unmap_file(at, bytes) }
+    if on_windows() { return taken_back(windows.unmap_file(at, bytes)) }
+    taken_back(unmap_pages(at, bytes))
+}
+
+@inline
+fn unmap_pages(at: usize, bytes: usize) -> isize {
     if on_bsd() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
     } else {
@@ -786,17 +800,24 @@ pub fn unmap_file(at: usize, bytes: usize) -> isize
 }
 
 @inline
+fn taken_back(answer: isize) -> isize {
+    if for_debug() { good(answer) } else { answer }
+}
+
+@noinline
+fn good(answer: isize) -> isize {
+    if answer < 0 { refuse("the system keeps memory that std gives back") }
+    answer
+}
+
+@inline
 pub fn unmap(at: usize, bytes: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes)
 {
     if on_bare() { paging.set(at, paging.whole(bytes), Data) }
     if on_wasm() || on_bare() { return wasm.unmap(at, bytes) }
-    if on_windows() { return windows.unmap(at, bytes) }
-    if on_bsd() {
-        short(c_call("munmap", at, bytes, 0, 0, 0, 0))
-    } else {
-        linux(11, at, bytes, 0, 0, 0, 0)
-    }
+    if on_windows() { return taken_back(windows.unmap(at, bytes)) }
+    taken_back(unmap_pages(at, bytes))
 }
 
 pub const NOT_ASKED: u32 = 0
@@ -969,9 +990,9 @@ pub fn forget_pages(at: usize, bytes: usize) {
     if on_windows() {
         windows.renew_pages(at, bytes)
     } else if on_bsd() {
-        c_call("madvise", at, bytes, 5, 0, 0, 0)
+        taken_back(short(c_call("madvise", at, bytes, 5, 0, 0, 0)))
     } else {
-        linux(28, at, bytes, 4, 0, 0, 0)
+        taken_back(linux(28, at, bytes, 4, 0, 0, 0))
     }
 }
 
@@ -992,7 +1013,7 @@ pub fn fill_pages(at: usize, bytes: usize)
 pub fn leave_pages(at: usize, bytes: usize) {
     if !on_windows() { return forget_pages(at, bytes) }
     let (at, bytes) = whole_pages(at, bytes)
-    if bytes != 0 { windows.forget_pages(at, bytes) }
+    if bytes != 0 { taken_back(windows.forget_pages(at, bytes)) }
 }
 
 @inline

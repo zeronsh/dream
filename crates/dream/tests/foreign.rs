@@ -601,6 +601,20 @@ fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
     });
 }
 
+#[test]
+fn what_ends_in_a_library_keeps_no_memory() {
+    if !has("cc") {
+        return skipped("libraries and programs with C", "this system has no cc");
+    }
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("ends-{i}"), &repository().join("tests/foreign/library"));
+        let library = &*format!("libends.{}", ["a", SHARED][i]);
+        good(dream(&dir, &[&["build", "--accept-assume", "ends.dream", "-o", library], MODES[i]].concat()), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "ends.c", library, BESIDE_IT, "-o", "ends"], &dir), "cc");
+        assert_eq!(good(run("./ends", &[], &dir), "the program"), "ok\n");
+    });
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn two_threads_of_c_that_begin_at_once_race_for_nothing() {

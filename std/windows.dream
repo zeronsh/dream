@@ -367,12 +367,19 @@ pub fn unmap(at: usize, bytes: usize) -> isize
 {
     if in_library() { forget_reservation(at) }
     let freed = done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
-    if freed < 0 { forget_a_piece(at, bytes) }
+    if freed < 0 {
+        var is_piece = false
+        forget_a_piece(at, bytes, mut is_piece)
+        if is_piece { return 0 }
+    }
     freed
 }
 
 @only_with(make_ready)
-fn forget_a_piece(at: usize, bytes: usize) { forget_pages(at, bytes) }
+fn forget_a_piece(at: usize, bytes: usize, mut is_piece: bool) {
+    forget_pages(at, bytes)
+    is_piece = true
+}
 
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {
@@ -409,9 +416,9 @@ pub fn commit(at: usize, bytes: usize) -> isize {
     address_or_error(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, READ_WRITE]))
 }
 
-pub fn forget_pages(at: usize, bytes: usize) {
+pub fn forget_pages(at: usize, bytes: usize) -> isize {
     const DECOMMIT: usize = 0x4000
-    windows_call("VirtualFree@kernel32", [at, bytes, DECOMMIT])
+    done(windows_call("VirtualFree@kernel32", [at, bytes, DECOMMIT]))
 }
 
 const PAGES_AT_ONCE: usize = 256

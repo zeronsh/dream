@@ -1,0 +1,40 @@
+use std.cores.Cores
+use std.task.TaskIo
+
+fn deep(n: usize) -> usize {
+    let own = [n; 40]
+    if n == 0 { return own[7] }
+    deep(n - 1) + own[n % 40]
+}
+
+fn add_up() -> usize
+    needs Io, Alloc
+{
+    let jobs = [1usize, 2, 3, 4, 5, 6, 7, 8]
+    let done = Io.map(jobs[..], 8, |j| { Io.yield()?; deep(j) }) catch { _ => return 0 }
+    done.iter().sum()
+}
+
+pub foreign fn ends_cores() -> usize {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    add_up()
+}
+
+pub foreign fn ends_tasks() -> usize {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    add_up()
+}
+
+pub foreign fn ends_threads() -> usize {
+    provide Alloc = Heap {}
+    let jobs = [1usize, 2, 3, 4, 5, 6, 7, 8]
+    jobs[..].par_map(|j| deep(j)).iter().sum()
+}
+
+pub foreign fn ends_texts() -> usize {
+    provide Alloc = Heap {}
+    let words = (1..9usize).iter().map(|n| "{n}").collect()
+    words.join(",").len + deep(14)
+}

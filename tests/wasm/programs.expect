@@ -7,6 +7,7 @@ wasi tests/guide/files.dream: Proc
 wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
 wasi tests/guide/shaders.dream: a graphics card
+wasi tests/programs/trusted/stacks_that_end/main.dream: tasks that move between cores
 wasi tests/run/a_callback_gives_memory_on_another_thread.dream: threads
 wasi tests/run/a_callback_runs_on_another_thread.dream: threads
 wasi tests/run/a_closure_takes_values_on_another_thread.dream: threads
@@ -84,6 +85,7 @@ web tests/guide/foreign.dream: functions of C
 web tests/guide/program.dream: In, Proc
 web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In
+web tests/programs/trusted/stacks_that_end/main.dream: tasks that move between cores
 web tests/run/a_byte_beyond_a_mapped_file.dream: Fs
 web tests/run/a_callback_gives_memory_on_another_thread.dream: threads
 web tests/run/a_callback_runs_on_another_thread.dream: threads

@@ -4113,9 +4113,8 @@ fn close(f: ptr<Floor>)
     if f.peek().crew != 0 { close_inbox(f.peek().crew) }
     wait_for_visitors(f)
     close_events(f)
-    let page = sys.guard_bytes()
     let desk = worker_at(f.peek().first).peek().block + BLOCK_BYTES
-    let bytes = page + desk_bytes() + DESK_SCRATCH + BLOCK_BYTES
+    let bytes = sys.below_a_stack() + desk_bytes() + DESK_SCRATCH + BLOCK_BYTES
     unmap_memory(desk - bytes, bytes)
     var at = f.peek().all
     while at != 0 {

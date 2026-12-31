@@ -1,0 +1,106 @@
+@trusted
+
+use std.context
+use std.memory.agreed
+use std.context.{Context, Room}
+use std.cores.Cores
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr, int_to_ptr, on_macos, on_windows, windows_call}
+use std.os.{Fs, OsFs}
+use std.process.{OsProc, Proc}
+use std.task.TaskIo
+use std.thread.{outside, threads}
+
+const TURNS: usize = 1000
+const FIRST_TURNS: usize = 20
+const MOST_KEPT: usize = 24.mib
+
+fn committed_on_windows() -> usize {
+    assume agreed()
+    const COMMITTED: u32 = 0x1000
+    const PRIVATE: u32 = 0x2_0000
+    var (at, sum) = (0usize, 0usize)
+    var region = [0usize; 6]
+    let into = addr_of_mut(mut region)
+    while windows_call("VirtualQuery@kernel32", [at, into.address(), 48]) != 0 {
+        let [start, _, _, bytes, state, kind] = into.load()
+        if state as u32 == COMMITTED && kind as u32 == PRIVATE { sum += bytes }
+        at = start + bytes
+    }
+    sum
+}
+
+fn held() -> usize {
+    provide Alloc = Heap {}
+    if on_windows() { return committed_on_windows() }
+    provide Fs = OsFs {}
+    let pages = Fs.read_text("/proc/self/statm") catch { _ => "" }
+    if pages.split(" ").nth(5) is Some(writable) && writable.to_i64() is Some(count) {
+        return count as usize * 4096
+    }
+    provide Proc = OsProc {}
+    Proc.memory() as usize
+}
+
+fn keeps_nothing(what: str, turn: fn())
+    needs Out
+{
+    for _ in 0..FIRST_TURNS { turn() }
+    let before = held()
+    for _ in 0..TURNS { turn() }
+    let kept = (held() -| before) >> 20
+    if kept <= MOST_KEPT >> 20 {
+        Out.println("{what} keep nothing")
+    } else {
+        Out.println("{what} keep {kept} MB")
+    }
+}
+
+fn deep(n: usize) -> usize {
+    let own = [n; 40]
+    if n == 0 { return own[7] }
+    deep(n - 1) + own[n % 40]
+}
+
+fn add_up() -> usize
+    needs Io, Alloc
+{
+    let jobs = [1usize, 2, 3, 4, 5, 6, 7, 8]
+    let done = Io.map(jobs[..], 8, |j| { Io.yield()?; deep(j) }) catch { _ => return 0 }
+    done.iter().sum()
+}
+
+fn main()
+    needs Out
+{
+    keeps_nothing("a thousand Cores that end", || {
+        provide Alloc = Heap {}
+        provide Io = Cores.new(3)
+        expect add_up() == 120
+    })
+    keeps_nothing("a thousand schedulers of tasks that end", || {
+        provide Alloc = Heap {}
+        provide Io = TaskIo.new()
+        expect add_up() == 120
+    })
+    keeps_nothing("four thousand threads that end", || {
+        threads(|mut all| { for n in 0..4usize { all.start(|| { expect deep(n + 10) >= 55 }) } })
+    })
+    keeps_nothing("a thousand threads for work outside of the tasks", || {
+        provide Io = TaskIo.new()
+        expect outside(|| deep(10)) == 55
+    })
+    keeps_nothing("a thousand rooms of coroutines", || {
+        let room = Room.new(65536) else { return }
+        var (main, side) = (Context.empty(), Context.empty())
+        let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut side))
+        var sum = 0usize
+        let run = || {
+            sum = deep(10)
+            loop { context.switch(there, here) }
+        }
+        there.store(room.begin(fn_addr(run), addr_of(run).address()))
+        context.switch(here, there)
+        expect sum == 55
+        room.free()
+    })
+}

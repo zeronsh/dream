@@ -2485,7 +2485,7 @@ impl Fs for OsFs {
     fn close(self, move file: File) {
         let File { fd } = move file
         forget_fd(fd)
-        sys.close(fd as usize)
+        sys.close_given(fd as usize)
     }
 
     fn finish(self, move file: File)
@@ -2493,7 +2493,7 @@ impl Fs for OsFs {
     {
         let File { fd } = move file
         forget_fd(fd)
-        check(sys.close(fd as usize))?
+        check(sys.close_given(fd as usize))?
     }
 
     fn read(self, file: File, mut into: [u8]) -> usize
