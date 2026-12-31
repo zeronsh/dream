@@ -15,7 +15,7 @@ use crate::outline::{Change, Edited, Outline, Reproduced, made_again};
 use crate::state::{Generated, Lowered, Macros, Renewed, State, imports_of, names_in};
 use crate::timing::Timings;
 use crate::{debugger, diagnostics, generate, tested};
-use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind, TyId, TyKind, UseTree};
+use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind, Token, TyId, TyKind, UseTree};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
@@ -461,13 +461,59 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
     Some(())
 }
 
+fn is_made_import(a: &Ast, item: ItemId) -> bool {
+    a.items[item].tokens.is_empty() && matches!(a.items[item].kind, ItemKind::Use(_))
+}
+
+fn made_imports(a: &Ast, root: &[ItemId]) -> FxHashMap<Symbol, (ItemId, Vec<Symbol>)> {
+    let named = |item: ItemId| match a.items[item].kind {
+        ItemKind::Use(u) if is_made_import(a, item) => Some((u.alias.sym, (item, a.idents[u.path].iter().map(|i| i.sym).collect()))),
+        _ => None,
+    };
+    root.iter().filter_map(|item| named(*item)).collect()
+}
+
+fn forget_unused_imports(asts: &[Sheet], sources: &SourceMap, old: usize, first_file: usize, shape: &mut Shape, regions: &[Span]) -> Option<bool> {
+    let mut has_lost_some = false;
+    for (i, units) in shape.iter_mut().enumerate().filter_map(|(i, units)| Some((first_file + i, units.as_mut()?))) {
+        let Some(before) = asts.get(i).filter(|_| i < old && !units.is_empty()) else { continue };
+        let behind = before.root.iter().rposition(|item| !is_made_import(before, *item)).map_or(0, |at| at + 1);
+        let imports = made_imports(before, &before.root[behind..]);
+        if imports.is_empty() {
+            continue;
+        }
+        let is_gone = |at: u32| regions.iter().any(|r| r.lo <= at && at < r.hi);
+        let is_name = |t: &&Token| t.kind.can_be_a_name() && imports.contains_key(&t.sym());
+        let made = before.tokens[before.written..].iter().filter(is_name);
+        let stays: FxHashSet<Symbol> = made.filter(|t| !is_gone(sources.called(Span::new(t.lo, t.hi)).lo)).map(|t| t.sym()).collect();
+        let mut again: FxHashSet<Symbol> = FxHashSet::default();
+        for a in asts[old..].iter().filter(|a| a.file == before.file) {
+            for (name, (_, path)) in made_imports(a, &a.root) {
+                match imports.get(&name) {
+                    Some((_, was)) if *was != path && stays.contains(&name) => return None,
+                    Some((_, was)) if *was != path => {}
+                    _ => _ = again.insert(name),
+                }
+            }
+        }
+        let is_used = |name: &Symbol| stays.contains(name) || again.contains(name);
+        let unused: FxHashSet<ItemId> = imports.iter().filter(|(name, _)| !is_used(name)).map(|(_, (item, _))| *item).collect();
+        has_lost_some |= !unused.is_empty();
+        units.retain(|u| !matches!(u.was, Was::Same(file, item) if file == i && unused.contains(&item)));
+    }
+    Some(has_lost_some)
+}
+
+fn written_imports(a: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
+    imports(a, &items.iter().copied().filter(|item| !is_made_import(a, *item)).collect::<Vec<_>>())
+}
+
 fn drop_owned(all: &mut Vec<(DefId, Diag)>, gone: &[DefId]) {
     all.retain(|f| f.0.is_some() && gone.binary_search(&f.0).is_err());
 }
 
 fn only_rewritten(state: &State, shape: &Shape) -> Option<Vec<Rewritten>> {
     let asts = &state.loaded.asts;
-    let is_made_import = |a: &Ast, item: ItemId| a.items[item].tokens.is_empty() && matches!(a.items[item].kind, ItemKind::Use(_));
     let is_one_more = |u: &Unit| u.was == Was::New && !is_made_import(&asts[u.ast], u.item);
     if shape.iter().flatten().flatten().any(is_one_more) {
         return None;
@@ -611,8 +657,8 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     let imports_of = |module: &str, f: &Found| {
         if let Some(i) = known(module, &f.path) {
             return Some(match &taken.shape[i] {
-                Some(units) => of_units(asts, units, imports),
-                None => imports(&asts[state.first_file + i], &asts[state.first_file + i].root),
+                Some(units) => of_units(asts, units, written_imports),
+                None => written_imports(&asts[state.first_file + i], &asts[state.first_file + i].root),
             });
         }
         let source = SourceFile { path: dream_base::system::shown(&f.path).into(), module: module.to_owned(), text: f.text.clone(), base: next };
@@ -759,7 +805,8 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
                 return None;
             }
         }
-        let rewritten = if is_reshaped && taken.numbers.is_none() { only_rewritten(state, &taken.shape) } else { None };
+        let has_lost_some = forget_unused_imports(&state.loaded.asts, &taken.sources, old, state.first_file, &mut taken.shape, &taken.regions)?;
+        let rewritten = if is_reshaped && !has_lost_some && taken.numbers.is_none() { only_rewritten(state, &taken.shape) } else { None };
         state.loaded.sources = std::mem::take(&mut taken.sources);
         let noting = state.read.is_some().then(|| asking.uses(&state.loaded.sources));
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;

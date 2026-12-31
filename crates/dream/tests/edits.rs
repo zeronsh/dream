@@ -3938,7 +3938,19 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 65] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 68] = [(
+    "a macro, what it is called for and the function that its code names go in one edit",
+    "use std.macros.{Item, Tokens}\n\nmacro calls(args: Tokens, item: Item) -> Item { item.with_body(quote { far() }) }\n\nfn far() -> u32 { 4 }\n\n@calls\nfn other() -> u32 { 3 }\n\nfn main() needs Out { Out.println(\"{other()}\") }\n",
+    "fn main() {}\n",
+), (
+    "a macro, its call and the function that its code names go in one edit",
+    "use std.macros.{Item, Tokens}\n\nmacro calls(args: Tokens, item: Item) -> Item { item.with_body(quote { far() }) }\n\nfn far() -> u32 { 4 }\n\n@calls\nfn other() -> u32 { 3 }\n\nfn main() needs Out { Out.println(\"{other()}\") }\n",
+    "fn other() -> u32 { 3 }\n\nfn main() needs Out { Out.println(\"{other()}\") }\n",
+), (
+    "a macro, its call and the function that its code names come in one edit",
+    "fn main() {}\n",
+    "use std.macros.{Item, Tokens}\n\nmacro calls(args: Tokens, item: Item) -> Item { item.with_body(quote { far() }) }\n\nfn far() -> u32 { 4 }\n\n@calls\nfn other() -> u32 { 3 }\n\nfn main() needs Out { Out.println(\"{other()}\") }\n",
+), (
     "code that reads some lanes past an array is taken over from the last build",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 3 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
     "use std.cpu.has_newer_cpu_for\n\nstruct Table { rows: [u32; 100] }\n\nimpl Table {\n    @newer_cpu\n    fn largest_newer(self) -> u32 { self.largest_plain() }\n\n    @inline\n    fn largest_plain(self) -> u32 {\n        var most = 0u32\n        for r in self.rows { most = max(most, r) }\n        most\n    }\n\n    fn largest(self) -> u32 { if has_newer_cpu_for(self.rows.len * 4) { self.largest_newer() } else { self.largest_plain() } }\n}\n\n@noinline\nfn shown(n: u32) -> u32 { n / 5 }\n\nfn main()\n    needs Out\n{\n    var t = Table { rows: [0; 100] }\n    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }\n    Out.println(\"{shown(t.largest())}\")\n}\n",
@@ -5067,4 +5079,244 @@ fn builds_after_edits_of_programs_with_shaders_equal_clean_builds() {
     };
     campaign("edits-shaders-corpus", 18, 8, &SHADER_MODES, in_a_file(edit), programs);
     campaign("edits-shaders-items", 12, 8, &ITEM_MODES, edit_items, programs);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Named {
+    kind: usize,
+    number: u32,
+    is_elsewhere: bool,
+}
+
+#[derive(Clone)]
+struct Together {
+    macros: [Option<usize>; 4],
+    named: [Option<Named>; 4],
+    calls: [[bool; 4]; 2],
+    direct: [bool; 4],
+    has_side: bool,
+    plain: [u32; 3],
+    misses: Option<usize>,
+}
+
+const NAMED: [&str; 3] = ["pub fn far_#() -> u32 { % }\n", "pub const FAR_#: u32 = %\n", "pub struct Far_# { n: u32 }\nimpl Far_# {\n    pub fn worth(self) -> u32 { self.n +% % }\n}\n"];
+const NAME: [&str; 3] = ["far_#", "FAR_#", "Far_#"];
+const WORTH: [&str; 3] = ["far_#()", "FAR_#", "(Far_# { n: 1 }).worth()"];
+const WRITES: [&str; 6] = [
+    "pub macro m_#(args: Tokens, item: Item) -> Item { item.with_body(quote { % }) }\n",
+    "pub macro m_#(args: Tokens, item: Item) -> Item {\n    let name = Code.ident(\"near_{item.name}\")\n    item.beside(quote { fn $name() -> u32 { % } })\n}\n",
+    "pub macro m_#(input: Tokens) -> Code { quote { % } }\n",
+    "pub macro m_#(input: Tokens) -> Code { quote { fn $input() -> u32 { % } } }\n",
+    "pub macro m_#(args: Tokens, item: Item) -> Item {\n    item.with_body(quote {\n        Out.println(\"{%} so\")\n        2\n    })\n}\n",
+    "pub macro m_#(args: Tokens, item: Item) -> Item {\n    let body = item.body.unwrap()\n    item.with_body(quote {\n        let all = [%, 1]\n        all[0] +% $body\n    })\n}\n",
+];
+const CALLS: [&str; 6] = [
+    "@m_#\nfn called_#() -> u32 { 3 }\n",
+    "@m_#\nfn called_#() -> u32 { 3 }\n",
+    "fn called_#() -> u32 { m_#! {} }\n",
+    "m_#! { called_# }\n",
+    "@m_#\nfn called_#() -> u32\n    needs Out\n{\n    3\n}\n",
+    "@m_#\nfn called_#() -> u32 { 5 }\n",
+];
+
+impl Together {
+    fn new(r: &mut Rng) -> Together {
+        let named = |r: &mut Rng| Some(Named { kind: r.below(3), number: r.below(90) as u32, is_elsewhere: r.chance(50) });
+        let mut t = Together { macros: [None; 4], named: [None; 4], calls: [[false; 4]; 2], direct: [false; 4], has_side: r.chance(60), plain: [1, 2, 3], misses: None };
+        for k in 0..4 {
+            t.macros[k] = Some(r.below(WRITES.len()));
+            t.named[k] = named(r);
+            t.calls = t.calls.map(|mut c| {
+                c[k] = r.chance(60);
+                c
+            });
+        }
+        t
+    }
+    fn is_in_main(k: usize) -> bool {
+        k % 2 == 1
+    }
+    fn edit(&mut self, r: &mut Rng) {
+        self.misses = self.misses.filter(|_| r.chance(30));
+        for _ in 0..r.range(1, 4) {
+            let k = r.below(4);
+            match r.below(10) {
+                0..=2 => {
+                    let gone = [0; 5].map(|_| r.chance(75));
+                    self.macros[k] = self.macros[k].filter(|_| !gone[0]);
+                    self.named[k] = self.named[k].filter(|_| !gone[1]);
+                    self.calls[0][k] &= !gone[2];
+                    self.calls[1][k] &= !gone[3];
+                    self.direct[k] &= !gone[4];
+                }
+                3 | 4 => {
+                    let new = Together::new(r);
+                    (self.macros[k], self.named[k]) = (self.macros[k].or(new.macros[k]), self.named[k].or(new.named[k]));
+                    self.calls[r.below(2)][k] = true;
+                    self.direct[k] |= r.chance(30);
+                }
+                5 => self.named[k] = Together::new(r).named[k],
+                6 => self.macros[k] = Together::new(r).macros[k],
+                7 => self.has_side = !self.has_side,
+                8 => self.misses = Some(r.below(12)),
+                _ => self.plain[r.below(3)] += 1,
+            }
+        }
+        if r.chance(85) {
+            let gives_up = r.chance(60);
+            for k in 0..4 {
+                let is_called = self.calls.iter().any(|c| c[k]);
+                if self.macros[k].is_none() && is_called {
+                    if gives_up { self.calls.iter_mut().for_each(|c| c[k] = false) } else { self.macros[k] = Some(r.below(WRITES.len())) }
+                }
+                if self.named[k].is_none() && (self.macros[k].is_some() || self.direct[k]) {
+                    if gives_up && !self.calls.iter().any(|c| c[k]) {
+                        (self.macros[k], self.direct[k]) = (None, false);
+                    } else {
+                        self.named[k] = Together::new(r).named[k];
+                    }
+                }
+            }
+        }
+    }
+    fn text(&self) -> Sources {
+        let worth = |k: usize| WORTH[self.named[k].map_or(0, |n| n.kind)].replace('#', &k.to_string());
+        let home = |k: usize| if self.named[k].is_some_and(|n| n.is_elsewhere) { "parts" } else if Together::is_in_main(k) { "main" } else { "making" };
+        let mut files = [("main", String::new()), ("making", String::new()), ("parts", String::new()), ("side", String::new())];
+        let uses_macros = "use std.macros.{Code, Item, Tokens}\n";
+        for (file, text) in &mut files {
+            let in_side = *file == "side";
+            let own = |k: &usize| self.macros[*k].is_some() && (if Together::is_in_main(*k) { "main" } else { "making" }) == *file;
+            let calls = &self.calls[in_side as usize];
+            let is_program = matches!(*file, "main" | "side");
+            let called: Vec<usize> = (0..4).filter(|k| is_program && calls[*k]).collect();
+            let direct: Vec<usize> = (0..4).filter(|k| *file == "main" && self.direct[*k]).collect();
+            if (0..4).any(|k| own(&k)) {
+                *text += uses_macros;
+            }
+            for k in 0..4 {
+                let macro_home = if Together::is_in_main(k) { "main" } else { "making" };
+                if called.contains(&k) && macro_home != *file {
+                    *text += &format!("use {macro_home}.m_{k}\n");
+                }
+                let wants = own(&k) || direct.contains(&k);
+                if wants && home(k) != *file && self.named[k].is_some() {
+                    *text += &format!("use {}.{}\n", home(k), NAME[self.named[k].map_or(0, |n| n.kind)].replace('#', &k.to_string()));
+                }
+            }
+            if *file == "main" && self.has_side {
+                *text += "use side\n";
+            }
+            for k in 0..4 {
+                if home(k) == *file
+                    && let Some(n) = self.named[k]
+                {
+                    *text += &format!("\n{}", NAMED[n.kind].replace('#', &k.to_string()).replace("+% %", "+@ %").replace('%', &n.number.to_string()).replace("+@", "+%"));
+                }
+                if own(&k) {
+                    *text += &format!("\n{}", WRITES[self.macros[k].unwrap()].replace('#', &k.to_string()).replace("+%", "+@").replace('%', &worth(k)).replace("+@", "+%"));
+                }
+                if called.contains(&k) {
+                    *text += &format!("\n{}", CALLS[self.macros[k].unwrap_or(0)].replace('#', &k.to_string()));
+                }
+            }
+            if !is_program {
+                continue;
+            }
+            let mut sum: Vec<String> = called.iter().map(|k| if self.macros[*k] == Some(1) { format!("near_called_{k}() +% called_{k}()") } else { format!("called_{k}()") }).collect();
+            sum.extend(direct.iter().map(|k| worth(*k)));
+            sum.push(format!("plain_{file}(1)"));
+            *text += &format!("\nfn plain_{file}(n: u32) -> u32 {{ n +% {} }}\n", self.plain[in_side as usize]);
+            if *file == "main" {
+                sum.extend(self.has_side.then(|| "side.all()".to_owned()));
+                *text += &format!("\nfn rest(n: u32) -> u32 {{ n *% {} }}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{rest({})}}\")\n}}\n", self.plain[2], sum.join(" +% "));
+            } else {
+                *text += &format!("\npub fn all() -> u32\n    needs Out\n{{\n    {}\n}}\n", sum.join(" +% "));
+            }
+        }
+        let mut imports = 0;
+        for (_, text) in &mut files {
+            let stays = |line: &&str| {
+                imports += line.starts_with("use ") as usize;
+                !line.starts_with("use ") || self.misses != Some(imports - 1)
+            };
+            *text = text.split_inclusive('\n').filter(stays).collect();
+        }
+        files.into_iter().filter(|f| f.0 == "main" || !f.1.is_empty() && (f.0 != "side" || self.has_side)).map(|(name, text)| (format!("{name}.dream"), text)).collect()
+    }
+}
+
+const PLAIN_MODES: [&[&str]; 3] = [&["check"], &["build"], &["build", "-O"]];
+
+fn jumps<M: Clone>(name: &str, cases: usize, steps: usize, start: impl Fn(&mut Rng, usize) -> M + Sync, edit: impl Fn(&mut Rng, &mut M) + Sync, text: impl Fn(&M) -> Sources + Sync) {
+    let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+    if std::env::var("DREAM_FUZZ_ONLY").is_ok_and(|only| only != name) {
+        return;
+    }
+    let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
+    let root = fresh(&format!("{name}-{first}"));
+    let (right, wrong, quick) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let failed = std::sync::Mutex::new(vec![]);
+    let run = |seed: usize| {
+        let mut r = Rng::new(seed as u64);
+        let folders = ["one", "two"].map(|f| root.join(seed.to_string()).join(f));
+        folders.iter().for_each(|f| std::fs::create_dir_all(f).unwrap());
+        ["std.new", "std32.new"].iter().for_each(|new| std::fs::create_dir_all(root.join(seed.to_string()).join("of_all/dream").join(new)).unwrap());
+        let mut all = vec![start(&mut r, seed)];
+        let mut now = all[0].clone();
+        for step in 0..steps {
+            if step > 0 {
+                if r.chance(40) {
+                    now = all[r.below(all.len())].clone();
+                }
+                if r.chance(70) {
+                    edit(&mut r, &mut now);
+                }
+            }
+            all.push(now.clone());
+            let sources = text(&now);
+            let dir = folders[r.below(2)].clone();
+            save(&dir, &sources);
+            let chosen = r.below(PLAIN_MODES.len());
+            let takes_all = r.chance(25);
+            for (i, how) in PLAIN_MODES.iter().enumerate().filter(|(i, _)| takes_all || *i == chosen) {
+                let mut compiler = command(&COMPILER, &dir, &[]);
+                compiler.env("XDG_CACHE_HOME", root.join(seed.to_string()).join("of_all")).env("DREAM_SHARES", "always").env("DREAM_SHOW_EVERY_CRASH", "1").env("DREAM_COMPARES_ANSWERS", "1");
+                if seed % 2 == 1 {
+                    compiler.env("DREAM_REFRESH", "always");
+                }
+                let (clean, reused) = std::thread::scope(|s| {
+                    let reused = s.spawn(|| build_with(compiler, &dir, how, OF_USER, "program"));
+                    (build(&dir, how, "--no-cache", "clean"), reused.join().unwrap())
+                });
+                assert!(reused == clean, "{name}: case {seed}, step {step}, mode {i} {how:?} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
+                if clean.code == Some(0) { &right } else { &wrong }.fetch_add(1, Ordering::Relaxed);
+                quick.fetch_add(reused.quick as usize, Ordering::Relaxed);
+                if seed % 4 != 2 {
+                    wait_for_new_states(&dir);
+                }
+            }
+        }
+        folders.iter().for_each(|f| wait_for_new_states(f));
+        remove(&root.join(seed.to_string()));
+    };
+    par_for(cases, 1, |case| {
+        if failed.lock().unwrap().len() < FAILURES
+            && let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(first + case)))
+        {
+            let why = why.downcast::<String>().map_or_else(|why| why.downcast_ref::<&str>().unwrap_or(&"").to_string(), |why| *why);
+            failed.lock().unwrap().push((first + case, why));
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    println!("{name}: {cases} cases from {first}: {right:?} right, {wrong:?} refused, {quick:?} with a state, {} different", failed.len());
+    assert!(failed.is_empty(), "{}", failed.into_iter().map(|f| f.1).collect::<Vec<_>>().join("\n\n"));
+    remove(&root);
+}
+
+#[test]
+fn builds_after_jumps_between_texts_in_two_folders_equal_clean_builds() {
+    jumps("jumps-together", 60, 10, |r, _| Together::new(r), |r, t| t.edit(r), Together::text);
+    let corpus: Vec<Sources> = corpus_files().iter().map(|p| alone(p)).filter(|s| s[0].1.contains("macro ")).collect();
+    jumps("jumps-items", 20, 10, |r, i| if i % 3 == 0 { several_modules() } else { corpus[r.below(corpus.len())].clone() }, edit_items, Sources::clone);
 }
