@@ -771,6 +771,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let TyKind::Closure(d, id, _) = lay.ty.kind() else { return None };
         Some(ClosureId(id)).filter(|_| d == self.frames[self.fr].def && self.frames[self.fr].info.emptied_closures.contains(id as usize))
     }
+    pub fn hold_what_the_call_uses_up(&mut self, e: ExprId, place: Place, lay: Lay) {
+        let Some(id) = self.uses_itself_up(lay) else { return };
+        match self.kind(e) {
+            ExprKind::Local(_) if self.body().closures[id].moves => self.hold_moved_closure(e, place, lay),
+            ExprKind::Local(l) if !self.stays_until_the_end(l) => self.hold_closure_taken(id, place),
+            ExprKind::Field(..) if self.is_place(e) && !self.b.dead() && self.cx.owns_in_place(lay.ty) => self.loosen(Until::Used, Action::DisposeHeld(Bind { place, lay })),
+            _ => {}
+        }
+    }
     pub fn hold_what_is_used_up(&mut self, call: ExprId, e: ExprId, place: Place, lay: Lay) {
         if self.uses_itself_up(lay).is_none() || self.b.dead() || matches!(self.kind(e), ExprKind::Closure(_)) || self.is_place(e) || !self.cx.owns_in_place(lay.ty) || !self.is_ours(e, lay) {
             return;
@@ -891,7 +900,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place) {
-        let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
+        let ExprKind::Closure(id) = self.kind(e) else { return };
+        self.hold_closure_taken(id, place);
+    }
+    fn hold_closure_taken(&mut self, id: ClosureId, place: Place) {
+        let (Place::Known(_), false) = (place, self.b.dead()) else { return };
         if self.holds_what_owns(id, Mode::Move) && (self.frees_here() || self.an_outer_alloc_takes_back()) && !self.taken_into(id).is_empty() {
             self.loosen(Until::Used, Action::DisposeTaken { by: id });
         }
@@ -908,7 +921,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(homes) = homes.as_ref() else { return vec![] };
         let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local)).map(|c| c.local).collect();
         let mut taken: Vec<(LocalId, Bind)> = taken.into_iter().map(|l| (l, self.bind_of(l))).collect();
-        taken.retain(|(_, b)| !matches!(b.lay.ty.kind(), TyKind::Closure(..)) && self.cx.owns(b.lay.ty) != Owns::Nothing);
+        taken.retain(|(_, b)| if matches!(b.lay.ty.kind(), TyKind::Closure(..)) { self.uses_itself_up(b.lay).is_some() && self.cx.owns_in_place(b.lay.ty) } else { self.cx.owns(b.lay.ty) != Owns::Nothing });
         taken
     }
     pub fn dispose_taken(&mut self, by: ClosureId) {
@@ -918,6 +931,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
                 continue;
             };
+            if matches!(b.lay.ty.kind(), TyKind::Closure(..)) {
+                self.dispose_captured(b.place, b.lay, false, Some(of));
+                continue;
+            }
             self.beside(Some(of), |s| {
                 if s.frees_here() {
                     s.dispose_what_it_took(by, l, b);

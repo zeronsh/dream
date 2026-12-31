@@ -322,6 +322,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return;
             }
             let is_watched = self.watch_whether_it_begins(x, &o);
+            if o.mode == Mode::Read && i + 1 < args.len() && !crate::scan::never_calls(self.cx.p, callee, i) {
+                self.hold_what_the_call_uses_up(x, o.place, o.lay);
+            }
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
                 self.hold_moved_closure(x, o.place, o.lay);

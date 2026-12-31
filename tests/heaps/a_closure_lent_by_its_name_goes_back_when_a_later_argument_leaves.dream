@@ -1,0 +1,331 @@
+struct Bad
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own: {n}"
+}
+
+fn eats(move s: String) -> usize { s.len }
+
+@noinline
+fn once_with(f: once fn() -> usize, k: usize) -> usize { f() + k }
+
+@noinline
+fn two(f: once fn() -> usize, g: once fn() -> usize, k: usize) -> usize { f() + g() + k }
+
+@noinline
+fn some(f: once fn() -> usize, k: usize) -> usize { if k == 2 { f() } else { k } }
+
+@noinline
+fn after(k: usize, f: once fn() -> usize) -> usize { f() + k }
+
+fn one() -> usize { 1 }
+
+fn checked(k: usize) -> usize
+    fails Bad
+{
+    if k == 1 { fail Bad };
+    k
+}
+
+fn without_move(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = || eats(move c)
+    once_with(f, checked(k)?)
+}
+
+test "without move" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try without_move(k) }
+}
+
+fn beside_a_look(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c) + d.len
+    once_with(f, checked(k)?)
+}
+
+test "beside a look" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try beside_a_look(k) }
+}
+
+fn without_move_beside_a_look(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = || eats(move c) + d.len
+    once_with(f, checked(k)?)
+}
+
+test "without move beside a look" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try without_move_beside_a_look(k) }
+}
+
+fn two_names(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    let g = move || eats(move d)
+    two(f, g, checked(k)?)
+}
+
+test "two names" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try two_names(k) }
+}
+
+fn an_argument_between_leaves(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    let g = move || eats(move d)
+    two(
+        f,
+        {
+            _ = checked(k)?
+            g
+        },
+        one()
+    )
+}
+
+test "an argument between leaves" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try an_argument_between_leaves(k) }
+}
+
+fn two_names_without_move(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = || eats(move c)
+    let g = || eats(move d)
+    two(f, g, checked(k)?)
+}
+
+test "two names without move" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try two_names_without_move(k) }
+}
+
+fn one_way_runs_it(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    some(f, checked(k)?)
+}
+
+test "one way runs it" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try one_way_runs_it(k) }
+}
+
+fn one_way_runs_it_beside_a_look(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c) + d.len
+    some(f, checked(k)?)
+}
+
+test "one way runs it beside a look" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try one_way_runs_it_beside_a_look(k) }
+}
+
+fn an_argument_before_leaves(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c) + d.len
+    after(checked(k)?, f)
+}
+
+test "an argument before leaves" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try an_argument_before_leaves(k) }
+}
+
+fn called_by_another(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    once_with(move || f() + d.len, checked(k)?)
+}
+
+test "called by another" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try called_by_another(k) }
+}
+
+fn in_each_pass(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    var n = 0usize
+    for i in 0..3usize {
+        let e = text(i)
+        let f = move || eats(move e)
+        n += once_with(f, checked(i + k)?)
+    }
+    n + c.len
+}
+
+test "in each pass" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try in_each_pass(k) }
+}
+
+fn a_pass_that_breaks(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    var n = 0usize
+    for i in 0..3usize {
+        let e = text(i)
+        let f = || eats(move e) + d.len
+        n += once_with(f, if i == k { break } else { i })
+    }
+    n
+}
+
+test "a pass that breaks" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try a_pass_that_breaks(k) }
+}
+
+fn a_pass_that_breaks_beside_a_look(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    var n = 0usize
+    for i in 0..3usize {
+        let e = text(i)
+        let e2 = text(i)
+        let f = move || eats(move e) + e2.len
+        n += once_with(f, if i == k { break } else { i })
+    }
+    n
+}
+
+test "a pass that breaks beside a look" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try a_pass_that_breaks_beside_a_look(k) }
+}
+
+fn below_a_second_heap(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    provide Alloc = Heap {}
+    let e = text(k)
+    let f = move || eats(move c) + eats(move e)
+    once_with(f, checked(k)?)
+}
+
+test "below a second heap" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try below_a_second_heap(k) }
+}
+
+fn below_a_second_heap_beside_a_look(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    provide Alloc = Heap {}
+    let e = text(k)
+    let f = move || eats(move c) + e.len
+    once_with(f, checked(k)?)
+}
+
+test "below a second heap beside a look" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try below_a_second_heap_beside_a_look(k) }
+}
+
+fn on_one_way_only(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    if k == 2 { once_with(f, checked(k)?) } else { checked(k)? }
+}
+
+test "on one way only" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try on_one_way_only(k) }
+}
+
+fn out_of_a_pair(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let p = (move || eats(move c), 1usize)
+    once_with(p.0, checked(k)?)
+}
+
+test "out of a pair" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try out_of_a_pair(k) }
+}
+
+fn a_return(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let c = text(k)
+    let d = text(k + 1)
+    let f = move || eats(move c)
+    once_with(f, if k == 1 { return 7 } else { k })
+}
+
+test "a return" {
+    provide Alloc = Heap {}
+    for k in 0..4usize { _ = try a_return(k) }
+}

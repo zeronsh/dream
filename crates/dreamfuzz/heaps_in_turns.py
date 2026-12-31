@@ -50,15 +50,18 @@ fn numbers(n: usize) -> Iter<usize> { for i in 0..n { yield i } }
 @noinline fn once_only(f: once fn() -> usize) -> usize { f() + 1 }
 struct Bad
 fn checked(k: usize) -> usize fails Bad { if k == 1 { fail Bad }; k }
-@noinline fn once_with(move f: once fn() -> usize, k: usize) -> usize { f() + k }
-@noinline fn once_after(k: usize, move f: once fn() -> usize) -> usize { f() + k }
+@noinline fn once_with(f: once fn() -> usize, k: usize) -> usize { f() + k }
+@noinline fn once_after(k: usize, f: once fn() -> usize) -> usize { f() + k }
 @noinline fn move_with(move f: move fn() -> usize, k: usize) -> usize { f() + k }
 @noinline fn any_with<F: move fn() -> usize>(move f: F, k: usize) -> usize { f() + k }
-@noinline fn never_with(move f: once fn() -> usize, k: usize) -> usize { k }
-@noinline fn two_with(move f: once fn() -> usize, move g: once fn() -> usize, k: usize) -> usize { f() + g() + k }
+@noinline fn never_with(f: once fn() -> usize, k: usize) -> usize { k }
+@noinline fn two_with(f: once fn() -> usize, g: once fn() -> usize, k: usize) -> usize { f() + g() + k }
 @noinline fn value_with<T: Sized>(move v: T, k: usize) -> usize { v.size() + k }
 @noinline fn sized_with(move v: any Sized, k: usize) -> usize { v.size() + k }
-fn small_with(move f: once fn() -> usize, k: usize) -> usize { f() + k }
+fn small_with(f: once fn() -> usize, k: usize) -> usize { f() + k }
+@noinline fn own_with(move f: once fn() -> usize, k: usize) -> usize { f() + k }
+@noinline fn own_after(k: usize, move f: once fn() -> usize) -> usize { f() + k }
+@noinline fn own_never(move f: once fn() -> usize, k: usize) -> usize { k }
 struct Beside<F> { f: F, k: usize }
 @noinline fn never(f: once fn() -> usize) -> usize { 1 }
 @noinline fn once_gives<T>(f: once fn() -> T) -> T { f() }
@@ -155,9 +158,16 @@ CLOSURES = {
     "in hand, once, small": "n += small_with(move || CALC, LEAVES)",
     "in hand, once, after": "n += once_after(LEAVES, move || CALC)",
     "in hand, once, used up": "n += once_with(move || { let all = HELD; all.size() }, LEAVES)",
-    "in hand, once, a name": "let f = move || CALC; n += once_with(move f, LEAVES)",
-    "in hand, once, a name used up": "let f = move || { let all = HELD; all.size() }; n += once_with(move f, LEAVES)",
+    "in hand, once, a name": "let f = move || CALC; n += once_with(f, LEAVES)",
+    "in hand, once, a name used up": "let f = move || { let all = HELD; all.size() }; n += once_with(f, LEAVES)",
+    "in hand, once, a name beside a look": "let y = far(k + 4); let f = || { let all = HELD; all.size() + y.size() }; n += once_with(f, LEAVES)",
+    "in hand, once, a name called by another": "let y = far(k + 4); let f = move || { let all = HELD; all.size() }; n += once_with(move || f() + y.size(), LEAVES)",
     "in hand, once, never run": "n += never_with(move || CALC, LEAVES)",
+    "in hand, owned once": "n += own_with(move || CALC, LEAVES)",
+    "in hand, owned once, after": "n += own_after(LEAVES, move || CALC)",
+    "in hand, owned once, used up": "n += own_with(move || { let all = HELD; all.size() }, LEAVES)",
+    "in hand, owned once, a name": "let f: once fn() -> usize = move || { let all = HELD; all.size() }; n += own_with(move f, LEAVES)",
+    "in hand, owned once, never run": "n += own_never(move || CALC, LEAVES)",
     "in hand, move": "n += move_with(move || CALC, LEAVES)",
     "in hand, move, a name": "let f: move fn() -> usize = move || CALC; n += move_with(move f, LEAVES)",
     "in hand, generic": "n += any_with(move || CALC, LEAVES)",
