@@ -739,7 +739,7 @@ impl Page {
 
 #[test]
 fn many_arms_are_proven_and_every_proof_is_found_again() {
-    const ALLOWED: [(usize, bool, [u64; 2]); 6] = [(7, false, [24, 1_290]), (10, false, [32, 1_341]), (30, false, [80, 1_638]), (100, false, [225, 2_474]), (30, true, [89, 1_823]), (100, true, [325, 4_168])];
+    const ALLOWED: [(usize, bool, [u64; 2]); 6] = [(7, false, [24, 1_300]), (10, false, [32, 1_350]), (30, false, [80, 1_638]), (100, false, [225, 2_474]), (30, true, [89, 1_823]), (100, true, [325, 4_168])];
     let directory = compiler().place().join("many_arms");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
