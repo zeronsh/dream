@@ -601,6 +601,31 @@ fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
     });
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn two_threads_of_c_that_begin_at_once_race_for_nothing() {
+    if !has("cc") {
+        return skipped("libraries and programs with C", "this system has no cc");
+    }
+    const LIBRARY: &str = "pub foreign fn own_twice(x: u64) -> u64 { x * 2 }\n\npub foreign fn own_text(x: u64) -> usize {\n    provide Alloc = Heap {}\n    var all: Vec<String> = []\n    for i in 0..x { all.push(\"number {i}\") }\n    all.join(\", \").len\n}\n\nfn main() {}\n";
+    const PROGRAM: &str = "#include <pthread.h>\n#include <stdint.h>\n#include <stdio.h>\nuint64_t own_twice(uint64_t x);\nsize_t own_text(uint64_t x);\nstatic pthread_barrier_t all;\nstatic void *run(void *n) {\n    pthread_barrier_wait(&all);\n    void *r = (void *)(uintptr_t)own_twice(own_text((uintptr_t)n));\n    pthread_barrier_wait(&all);\n    return r;\n}\nint main() {\n    pthread_t t[2];\n    void *r[2];\n    pthread_barrier_init(&all, 0, 2);\n    for (uintptr_t i = 0; i < 2; i++) pthread_create(&t[i], 0, run, (void *)(i + 20));\n    for (int i = 0; i < 2; i++) pthread_join(t[i], &r[i]);\n    printf(\"%d\", (int)((uintptr_t)r[0] + (uintptr_t)r[1]));\n}\n";
+    let watched = has("valgrind");
+    if !watched {
+        skipped("what helgrind says of a library that two threads of C call", "this system has no valgrind");
+    }
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("begins-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("r.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        good(dream(&dir, &[&["build", "r.dream", "-o", "libr.a"], ALL_MODES[i]].concat()), "libr.a");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "libr.a", "-o", "p"], &dir), "cc");
+        assert_eq!(good(run("./p", &[], &dir), "the program"), "854");
+        for tool in ["--tool=helgrind", "--tool=drd"].into_iter().filter(|_| watched) {
+            assert_eq!(good(run("valgrind", &[tool, "-q", "--error-exitcode=9", "./p"], &dir), tool), "854");
+        }
+    });
+}
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn a_host_that_forks_calls_the_library_in_its_children() {

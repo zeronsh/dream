@@ -51,7 +51,7 @@ foreign let giver: usize = 0
 
 foreign let taker: usize = 0
 
-foreign let has_memory: bool = false
+foreign let has_memory: usize = 0
 
 foreign let blocks: usize = 0
 
@@ -534,7 +534,7 @@ foreign fn panicked(text: ptr<u8>, len: usize) -> usize {
 
 fn tell_the_host(line: Line) {
     var line = line
-    let tell = teller().load()
+    let tell = atomic_load(teller())
     if tell == 0 {
         line.add(str_bytes("\n"))
         write_bytes(2, line.bytes[..line.len])
@@ -564,7 +564,7 @@ pub fn attach_and_listen(for_this_call: bool) -> bool {
 }
 
 pub fn on_panic(tell: Option<foreign fn(CStr)>) {
-    teller().store(if tell is Some(f) { f.address() } else { 0 })
+    atomic_store(teller(), if tell is Some(f) { f.address() } else { 0usize })
     listen()
 }
 
@@ -573,22 +573,24 @@ pub fn on_panic(tell: Option<foreign fn(CStr)>) {
 pub fn is_in_a_host() -> bool { in_library() && thread_ptr().add(LIBRARY_WORD).load() != 0 }
 
 pub fn on_output(tell: Option<foreign fn(i32, [u8], usize)>) {
-    hearer().store(if tell is Some(f) { f.address() } else { 0 })
+    atomic_store(hearer(), if tell is Some(f) { f.address() } else { 0usize })
     listen()
 }
 
 @internal
 @inline
 pub fn host_hears(stream: i32, bytes: [u8]) -> bool {
-    if !in_library() || hearer().load() == 0 || stream != 1 && stream != 2 { return false }
-    pass_on(stream, bytes)
+    if !in_library() { return false }
+    let hear = atomic_load(hearer())
+    if hear == 0 || stream != 1 && stream != 2 { return false }
+    pass_on(hear, stream, bytes)
     true
 }
 
 @noinline
-fn pass_on(stream: i32, bytes: [u8]) {
+fn pass_on(hear: usize, stream: i32, bytes: [u8]) {
     provide Foreign = Outside {}
-    let hear: Function<(i32, ptr<u8>, usize), ()> = Function.at(int_to_ptr(hearer().load()))
+    let hear: Function<(i32, ptr<u8>, usize), ()> = Function.at(int_to_ptr(hear))
     hear.call((stream, slice_ptr(bytes), bytes.len))
 }
 
@@ -596,19 +598,19 @@ pub fn memory_from(
     give: foreign fn(usize) -> Option<ptr<u8>>,
     take_back: foreign fn(ptr<u8>, usize)
 ) {
-    if has_memory().load() {
+    if atomic_load(has_memory()) != 0 {
         panic("the host gives its memory after the library has taken some of the system")
     }
-    giver().store(give.address())
-    taker().store(take_back.address())
+    atomic_store(taker(), take_back.address())
+    atomic_store(giver(), give.address())
 }
 
 @internal
 @inline
 pub fn gives_memory() -> bool {
     if !in_library() { return false }
-    if giver().load() != 0 { return true }
-    has_memory().store(true)
+    if atomic_load(giver()) != 0 { return true }
+    if atomic_load(has_memory()) == 0 { atomic_store(has_memory(), 1usize) }
     false
 }
 
@@ -624,7 +626,7 @@ pub fn memory_of_the_host(bytes: usize) -> usize
     ensures ready(int_to_ptr<u8>(result), bytes)
 {
     provide Foreign = Outside {}
-    let give: Function<(usize,), usize> = Function.at(int_to_ptr(giver().load()))
+    let give: Function<(usize,), usize> = Function.at(int_to_ptr(atomic_load(giver())))
     let at = give.call((pages(bytes),))
     if at == 0 { out_of_memory(bytes) }
     if at % PAGE != 0 { panic("the host gave memory that does not begin at a multiple of 4096") }
@@ -650,6 +652,6 @@ pub fn memory_moved_by_the_host(at: usize, old: usize, new: usize) -> usize
 @noinline
 pub fn give_back_to_the_host(at: usize, bytes: usize) {
     provide Foreign = Outside {}
-    let take_back: Function<(ptr<u8>, usize), ()> = Function.at(int_to_ptr(taker().load()))
+    let take_back: Function<(ptr<u8>, usize), ()> = Function.at(int_to_ptr(atomic_load(taker())))
     take_back.call((int_to_ptr<u8>(at), pages(bytes)))
 }

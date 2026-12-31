@@ -975,7 +975,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
         if self.cx.opts.target.os.has_elf_programs() {
             let (begun, one) = (self.place_of_begun(), self.b.i64(1));
-            self.b.emit(Inst::AtomicStore(one, begun, Order::Release));
+            self.b.emit(Inst::AtomicStore(one, begun, Order::SeqCst));
         }
         let for_this_call = self.b.iconst(Type::B1, for_this_call as i64);
         let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
