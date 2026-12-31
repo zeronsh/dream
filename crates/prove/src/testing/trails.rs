@@ -26,6 +26,7 @@ struct Tried {
     led: Vec<(String, bool)>,
 }
 
+const CHECKS_UNTIL_NOTHING_CHANGES: usize = 4;
 const TWO_PICTURES: &str = "fn both(n: usize) -> (Vec<u32>, Vec<u32>, (i32, i32, i32, i32))\n    needs Alloc\n{\n    let (whole, dots): (Vec<u32>, Vec<u32>) = ([1; n], [1; n])\n    (move whole, move dots, (n as i32, n as i32 / 3, n as i32 / 64, n as i32 / 32))\n}\n\nfn main()\n    needs Alloc\n{\n    let (whole, dots, (x, y, w, h)) = both(7)\n    assert dots.len == (w * h) as usize\n    for v in 0..100i32 {\n        for u in 0..120i32 {\n            let one = whole[(v * 120 + u) as usize]\n            let is_in = u >= x && v >= y && u < x + w && v < y + h\n            let own = if is_in { dots[((v - y) * w + u - x) as usize] } else { 0 }\n            if own != one { panic(\"no\") }\n        }\n    }\n}\n";
 
 fn checked_along(name: &str, text: &str, kept: &str) -> (Vec<String>, String) {
@@ -449,31 +450,58 @@ fn a_record_that_leads_to_no_proof_and_one_that_is_missing_are_told_of() {
     assert!(tried.iter().all(|n| *n > 5) && of_checks > 5, "{tried:?}, {of_checks}");
 }
 
+fn with_what_said_something_else(alone: &Checked, name: &str, tried: &[(&str, &Checked)]) -> Vec<String> {
+    tried.iter().filter(|t| t.1.errors != alone.errors).map(|(what, now)| format!("{name}, {what}: {:?}, but without a record {:?}", now.errors, alone.errors)).collect()
+}
+
 #[test]
 fn a_check_says_the_same_along_what_builds_wrote_as_without_a_record() {
     let mut all = all_programs();
     all.push((PathBuf::from("two pictures"), TWO_PICTURES.to_owned()));
     let each = par_map(all.len(), 1, |i| {
         let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
-        let alone = tried_along(file, text, "");
-        let of_builds = along(file, text, Some(""), Options { optimize: true, ..Options::default() }).kept.unwrap();
+        let built = |kept: &str| along(file, text, Some(kept), Options { optimize: true, ..Options::default() }).kept.unwrap();
+        let of_one = built("");
+        let of_builds = built(&built(&of_one));
         let first = tried_along(file, text, &of_builds);
-        let again = tried_along(file, text, &first.kept);
-        let mut wrong = vec![];
-        for (what, now) in [("along what a build wrote", &first), ("once more", &again)] {
-            if now.errors != alone.errors {
-                wrong.push(format!("{file}, {what}: {:?}, but without a record {:?}", now.errors, alone.errors));
-            }
+        let second = tried_along(file, text, &first.kept);
+        let again = tried_along(file, text, &second.kept);
+        let mut wrong = with_what_said_something_else(&tried_along(file, text, ""), file, &[("along what one build wrote", &tried_along(file, text, &of_one)), ("along what builds wrote", &first), ("a second time", &second), ("once more", &again)]);
+        if again.kept != second.kept || !again.searched.is_empty() {
+            wrong.push(format!("{file}: the third check still searches for {:?}\n{}became\n{}", again.searched, second.kept, again.kept));
         }
-        if again.kept != first.kept || !again.searched.is_empty() {
-            wrong.push(format!("{file}: the second check still searches for {:?}\n{}became\n{}", again.searched, first.kept, again.kept));
+        if built(&again.kept) != again.kept {
+            wrong.push(format!("{file}: a build changes the file after a check:\n{}", again.kept));
         }
-        let of_checks = |kept: &str| kept.lines().filter(|l| l.contains(" checked ")).any(|l| Trail::decode(&read_digits(l.rsplit_once(' ').unwrap().1).unwrap()).unwrap().courses.iter().any(|c| c.2.is_empty()));
-        (wrong, of_checks(&first.kept) as usize, along(file, text, Some(&again.kept), Options { optimize: true, ..Options::default() }).kept.unwrap() != again.kept)
+        wrong
+    });
+    let wrong = each.concat();
+    assert!(wrong.is_empty(), "{} in {} programs\n{}", wrong.len(), all.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_check_that_a_course_leads_astray_says_the_same_as_without_a_record() {
+    let mut all = all_programs();
+    all.retain(|f| f.1.len() < 4_000);
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let of_one = along(file, text, Some(""), Options { optimize: true, ..Options::default() }).kept.unwrap();
+        let mut misled = vec![tried_along(file, text, &led_astray(&of_one, &mut Rand(i as u64 + 1)))];
+        while misled.len() < CHECKS_UNTIL_NOTHING_CHANGES {
+            misled.push(tried_along(file, text, &misled.last().unwrap().kept));
+        }
+        let tried: Vec<_> = misled.iter().map(|m| ("led astray", m)).collect();
+        let mut wrong = with_what_said_something_else(&tried_along(file, text, ""), file, &tried);
+        let [.., before, last] = &misled[..] else { unreachable!() };
+        if last.kept != before.kept {
+            wrong.push(format!("{file}: checks that are led astray go on to change the file\n{}became\n{}", before.kept, last.kept));
+        }
+        let of_checks = last.kept.lines().filter(|l| l.contains(" checked ")).any(|l| Trail::decode(&read_digits(l.rsplit_once(' ').unwrap().1).unwrap()).unwrap().courses.iter().any(|c| c.2.is_empty()));
+        (wrong, of_checks as usize)
     });
     let led_astray: usize = each.iter().map(|e| e.1).sum();
     eprintln!("{led_astray} programs with a course that led a check astray");
-    let wrong: Vec<String> = each.iter().flat_map(|e| e.0.clone()).chain(each.iter().zip(&all).filter(|e| e.0.2).map(|e| format!("{}: a build changes the file after a check", e.1.0.display()))).collect();
-    assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), all.len(), wrong.join("\n"));
-    assert!(led_astray > 0, "the two pictures lead a check astray");
+    let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{} in {} programs\n{}", wrong.len(), all.len(), wrong.join("\n"));
+    assert!(led_astray > 50, "only {led_astray} programs were led astray");
 }
