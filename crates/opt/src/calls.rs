@@ -155,6 +155,7 @@ impl Machines<'_> {
         let m = self.made.entry(g).or_insert_with(|| alone(cx, g)).as_ref()?;
         let limits = Limits { fuel: self.steps.min(MOST_STEPS), memory: MOST_MEMORY, depth: MOST_DEPTH, ..Limits::default() };
         let mut machine = Machine::with(m, limits, Box::new(NoHost)).ok()?;
+        machine.hide_addresses();
         let outcome = machine.call(FuncId(0), &given);
         self.steps -= limits.fuel - machine.fuel.min(limits.fuel);
         let Outcome::Returned(values) = outcome else { return None };

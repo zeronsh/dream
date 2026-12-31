@@ -1,0 +1,22 @@
+@trusted
+
+use std.c.CStr
+use std.intrinsics.{fn_addr, slice_ptr}
+
+const NAME: CStr = "a name"
+
+struct Place { count: i32, at: usize }
+
+fn seven() -> i32 { 7 }
+
+const OF_A_TEXT: usize = slice_ptr("a text".bytes()).address()
+const IN_A_STRUCT: Place = Place { count: 1, at: slice_ptr("a text".bytes()).address() }
+const IN_A_LIST: [u64; 2] = [1, slice_ptr("a text".bytes()).address() as u64 * 3]
+const OF_A_NAME: usize = NAME.address()
+const OF_A_FUNCTION: usize = fn_addr(seven)
+
+fn main()
+    needs Out
+{
+    Out.println("{OF_A_TEXT} {IN_A_STRUCT.at} {IN_A_LIST[1]} {OF_A_NAME} {OF_A_FUNCTION}")
+}

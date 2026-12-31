@@ -1,0 +1,31 @@
+error[E0903]: it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function
+  --> tests/fail/a_constant_that_is_an_address_as_a_number.dream:12:26
+   |
+12 | const OF_A_TEXT: usize = slice_ptr("a text".bytes()).address()
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0903]: it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function
+  --> tests/fail/a_constant_that_is_an_address_as_a_number.dream:13:28
+   |
+13 | const IN_A_STRUCT: Place = Place { count: 1, at: slice_ptr("a text".bytes()).address() }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0903]: it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function
+  --> tests/fail/a_constant_that_is_an_address_as_a_number.dream:14:29
+   |
+14 | const IN_A_LIST: [u64; 2] = [1, slice_ptr("a text".bytes()).address() as u64 * 3]
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0903]: it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function
+  --> tests/fail/a_constant_that_is_an_address_as_a_number.dream:15:26
+   |
+15 | const OF_A_NAME: usize = NAME.address()
+   |                          ^^^^^^^^^^^^^^
+
+error[E0903]: it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function
+  --> tests/fail/a_constant_that_is_an_address_as_a_number.dream:16:30
+   |
+16 | const OF_A_FUNCTION: usize = fn_addr(seven)
+   |                              ^^^^^^^^^^^^^^
+
+5 errors; `dream explain E0903` tells more

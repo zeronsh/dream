@@ -90,6 +90,7 @@ const END: u32 = u32::MAX - 1;
 struct Dec<'a> {
     m: &'a Module,
     narrow: bool,
+    skipped: u32,
     f: &'a Function,
     cfg: Cfg,
     code: Code,
@@ -130,7 +131,7 @@ struct Move {
     words: u32,
 }
 
-pub fn decode(m: &Module, id: FuncId, f: &Function, global: &mut dyn FnMut(GlobalId) -> u64) -> Result<Code, String> {
+pub fn decode(m: &Module, skipped: u32, id: FuncId, f: &Function, global: &mut dyn FnMut(GlobalId) -> u64) -> Result<Code, String> {
     if f.values.iter().any(|v| v.ty.bytes() > MAX_VALUE_BYTES) {
         return Err(format!("vectors wider than {MAX_VALUE_BYTES} bytes"));
     }
@@ -138,6 +139,7 @@ pub fn decode(m: &Module, id: FuncId, f: &Function, global: &mut dyn FnMut(Globa
     let mut d = Dec {
         m,
         narrow: m.narrow,
+        skipped,
         f,
         cfg: Cfg::compute(f),
         code: Code { id, ops: vec![], pool: vec![], words: vec![], generic: vec![], regs: 0, frame: 0, frame_align: 16, spans: vec![] },
@@ -948,7 +950,7 @@ impl Dec<'_> {
                 let a = global(g).wrapping_add(o as i64 as u64) & sem::mask(bits);
                 self.word(d, a);
             }
-            FuncAddr(g) => self.word(d, crate::memory::func_addr(self.narrow, g)),
+            FuncAddr(g) => self.word(d, crate::memory::func_addr(self.narrow, FuncId(g.0 + self.skipped))),
             SlotAddr(s, o) => {
                 self.op(Opc::SlotAddr, 0, d, (self.slots[s.0 as usize] as i64 + o as i64) as u32, 0);
                 self.cut(d);

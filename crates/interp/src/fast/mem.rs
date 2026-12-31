@@ -32,6 +32,14 @@ impl FastMem {
         let firsts = if narrow { vec![0; first] } else { vec![] };
         FastMem { narrow, page, space, regions: vec![DEAD; first], kinds: vec![Kind::Host; first], firsts, blocks: FxHashMap::default(), used: 0, limit, fronts: FxHashMap::default() }
     }
+    pub fn leave_out(&mut self, places: usize) {
+        let first = self.regions.len();
+        self.regions.resize(first + places, DEAD);
+        self.kinds.resize(first + places, Kind::Host);
+        if self.narrow {
+            self.firsts.resize(first + places, 0);
+        }
+    }
     pub fn allocate(&mut self, kind: Kind, size: u64, writable: bool) -> Res<u64> {
         let charge = if kind == Kind::Slot { 0 } else { size + 64 };
         let first = self.regions.len();

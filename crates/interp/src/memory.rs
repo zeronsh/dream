@@ -1,3 +1,4 @@
+use crate::hidden::decides;
 use crate::val::*;
 use dream_base::FxHashMap;
 use dream_base::alloc::zeros;
@@ -252,6 +253,7 @@ pub struct Memory {
     pub pure_since: u64,
     pub loaded_undefined: bool,
     pub split_nan: bool,
+    pub(crate) hides: bool,
     written: Vec<(u32, usize, usize)>,
     growing: u32,
     children: Vec<bool>,
@@ -293,7 +295,7 @@ impl Memory {
         self.next += places;
     }
     pub fn new(limit: u64, narrow: bool) -> Memory {
-        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0, children: vec![], fleeting: None }
+        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, hides: false, written: vec![], growing: 0, children: vec![], fleeting: None }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -707,6 +709,33 @@ impl Memory {
         }
     }
 
+    pub fn alloc_of(&self, tag: u32) -> u32 {
+        self.tags[tag as usize].alloc
+    }
+    pub fn is_inside(&self, p: Small) -> bool {
+        self.allocs.get(self.alloc_of(p.prov)).is_some_and(|a| p.undef == 0 && p.w.wrapping_sub(a.start) <= a.data.len() as u64)
+    }
+    fn addresses_in(&self, ix: usize, at: usize, n: usize) -> impl Iterator<Item = usize> {
+        let first = (at as u32).saturating_sub(self.word() - 1);
+        self.allocs.all[ix].provs.range(first..(at + n) as u32).filter(|(_, tag)| **tag != 0).map(|(o, _)| *o as usize)
+    }
+    fn shows_an_address(&self, ty: Type, ix: usize, at: usize) -> Res<bool> {
+        let n = ty.bytes() as usize;
+        let mut all = self.addresses_in(ix, at, n);
+        match all.next() {
+            None => Ok(false),
+            Some(o) if o == at && n == self.word() as usize && !ty.is_vector() && !ty.is_float() => Ok(true),
+            _ => decides(),
+        }
+    }
+    fn tears_no_address(&self, ix: usize, at: usize, n: usize) -> Res<()> {
+        let word = self.word() as usize;
+        if self.hides && self.addresses_in(ix, at, n).any(|o| o < at || o + word > at + n) { decides() } else { Ok(()) }
+    }
+    fn holds_no_address(&self, ix: usize, at: usize, n: usize) -> Res<()> {
+        if self.hides && self.addresses_in(ix, at, n).next().is_some() { decides() } else { Ok(()) }
+    }
+
     pub fn load(&mut self, ty: Type, p: &impl Pointer, off: i64, align_log2: u8, ahead: bool) -> Res<Val> {
         let n = ty.bytes() as usize;
         let (id, at) = self.locate(p, off, n as u64, align_log2)?;
@@ -746,7 +775,7 @@ impl Memory {
                 }
             }
         }
-        if ty.is_ptr() && !a.provs.is_empty() {
+        if !a.provs.is_empty() && (if self.hides { self.shows_an_address(ty, id, at)? } else { ty.is_ptr() }) {
             v.prov = a.provs.get(&(at as u32)).copied().unwrap_or(0);
         }
         Ok(v)
@@ -760,6 +789,7 @@ impl Memory {
         if (a.base() + shown as u64) % PAGE + (at - shown).saturating_add(n) as u64 > PAGE {
             return ub(format!("{n} bytes are read over the end of a page"));
         }
+        self.holds_no_address(ix, at, n)?;
         let (mut bytes, mut undef) = ([0u8; Type::MAX_BYTES as usize], [0xffu8; Type::MAX_BYTES as usize]);
         for k in 0..n.min(a.data.len().saturating_sub(at)) {
             if !Self::contested(a, &self.tags, at + k, 1, p.prov) {
@@ -799,7 +829,7 @@ impl Memory {
                 return ub("b1 loaded from a byte that is neither 0 nor 1");
             }
         }
-        if ty.is_ptr() && !a.provs.is_empty() {
+        if !a.provs.is_empty() && (if self.hides { self.shows_an_address(ty, ix, at)? } else { ty.is_ptr() }) {
             v.prov = a.provs.get(&(at as u32)).copied().unwrap_or(0);
         }
         Ok(v)
@@ -818,11 +848,12 @@ impl Memory {
             self.touch_changing(ix, at, n, p.prov, Access::Write, &|k| changed >> (8 * k) & 0xff != 0)?;
         }
         self.is_changed_by_others(ix, at, n);
+        self.tears_no_address(ix, at, n)?;
         let a = &mut self.allocs.all[ix];
         put_word(&mut a.data[at..at + n], v.w);
         put_word(&mut a.undef[at..at + n], v.undef);
         self.split_nan |= overwritten(a, at, n, word);
-        if v.ty().is_ptr() && v.prov != 0 {
+        if (v.ty().is_ptr() || self.hides) && v.prov != 0 {
             a.provs.insert(at as u32, v.prov);
         }
         Ok(())
@@ -842,11 +873,12 @@ impl Memory {
             self.touch(id, at, n, prov, Access::Write)?;
         }
         self.is_changed_by_others(id, at, n);
+        self.tears_no_address(id, at, n)?;
         let a = &mut self.allocs.all[id];
         a.data[at..at + n].copy_from_slice(&data[..n]);
         a.undef[at..at + n].copy_from_slice(&undef[..n]);
         self.split_nan |= overwritten(a, at, n, word);
-        if v.ty.is_ptr() && v.prov != 0 {
+        if (v.ty.is_ptr() || self.hides) && v.prov != 0 {
             a.provs.insert(at as u32, v.prov);
         }
         if v.ty.is_float() {
@@ -886,6 +918,8 @@ impl Memory {
         let word = self.word();
         self.touch(sid, s, n, src.small().prov, Access::Read)?;
         self.touch(did, d, n, dst.small().prov, Access::Write)?;
+        self.tears_no_address(sid, s, n)?;
+        self.tears_no_address(did, d, n)?;
         let a = &self.allocs.all[sid];
         let (mut data, mut undef) = (a.data[s..s + n].to_vec(), a.undef[s..s + n].to_vec());
         let provs: Vec<(u32, u32)> = a.provs.range(s as u32..(s + n) as u32).filter(|(o, _)| **o as usize + word as usize <= s + n).map(|(o, t)| (*o, *t)).collect();
@@ -914,6 +948,7 @@ impl Memory {
         let (id, d) = self.locate(dst, 0, len, align_log2)?;
         let n = len as usize;
         self.touch(id, d, n, dst.small().prov, Access::Write)?;
+        self.tears_no_address(id, d, n)?;
         self.is_changed_by_others(id, d, n);
         let a = &mut self.allocs.all[id];
         a.data[d..d + n].fill(byte.w as u8);
@@ -958,6 +993,8 @@ impl Memory {
         let (yi, ya) = self.locate(y, 0, len, 0)?;
         self.touch(xi, xa, n, x.small().prov, Access::Read)?;
         self.touch(yi, ya, n, y.small().prov, Access::Read)?;
+        self.holds_no_address(xi, xa, n)?;
+        self.holds_no_address(yi, ya, n)?;
         let (p, q) = (&self.allocs.all[xi], &self.allocs.all[yi]);
         self.split_nan |= nans_among(p, xa, n).chain(nans_among(q, ya, n)).next().is_some();
         if p.undef[xa..xa + n].iter().chain(&q.undef[ya..ya + n]).any(|u| *u != 0) {

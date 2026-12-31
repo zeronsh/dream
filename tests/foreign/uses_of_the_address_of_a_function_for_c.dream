@@ -1,0 +1,93 @@
+@trusted
+
+use std.c.{Foreign, Function, Outside}
+use std.intrinsics.{foreign_entry, foreign_pointer, int_to_ptr, addr_of}
+
+foreign fn seven() -> i32 { 7 }
+foreign fn other() -> i32 { 8 }
+
+foreign fn doubled(x: i32) -> i32 { x * 2 }
+
+enum Value {
+    Number(i64)
+    Call(Function<(i32,), i32>)
+    Nothing
+}
+
+struct Table { first: ptr<u8>, second: usize }
+
+@noinline
+fn place() -> usize { foreign_entry(seven).address() }
+
+@noinline
+fn at_once() -> i32 { foreign_pointer<(), i32>(foreign_entry(seven), ()) }
+
+@noinline
+fn by_name() -> i32 {
+    let f = foreign_entry(seven)
+    foreign_pointer<(), i32>(f, ())
+}
+
+@noinline
+fn handed(f: ptr<u8>) -> i32 { foreign_pointer<(), i32>(f, ()) }
+
+@noinline
+fn table() -> Table {
+    Table { first: foreign_entry(seven), second: foreign_entry(other).address() }
+}
+
+@noinline
+fn one_of(n: usize) -> ptr<u8> { if n == 0 { foreign_entry(seven) } else { foreign_entry(other) } }
+
+@noinline
+fn listed(n: usize) -> i32 {
+    let all = [foreign_entry(seven), foreign_entry(other)]
+    foreign_pointer<(), i32>(all[n], ())
+}
+
+@noinline
+fn typed() -> i32
+    needs Foreign
+{
+    let f: foreign fn() -> i32 = seven
+    f()
+}
+
+@noinline
+fn maybe(n: usize) -> ptr<u8>? { if n == 0 { Some(foreign_entry(seven)) } else { None } }
+
+@noinline
+fn function() -> Function<(i32,), i32> { Function.at(foreign_entry(doubled)) }
+
+@noinline
+fn valued(n: usize) -> Value {
+    match n {
+        0 => Call(Function.at(foreign_entry(doubled)))
+        1 => Number(-7)
+        _ => Nothing
+    }
+}
+
+@noinline
+fn shown(v: Value) -> i32
+    needs Foreign
+{
+    match v {
+        Call(f) => f.call((21,))
+        Number(n) => n as i32
+        Nothing => 0
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Foreign = Outside {}
+    let zero = args.len - args.len
+    let t = table()
+    Out.println("{place() == foreign_entry(seven).address()} {at_once()} {by_name()} {handed(foreign_entry(other))}")
+    Out.println("{handed(t.first)} {handed(int_to_ptr(t.second))} {t.first == foreign_entry(seven)} {t.first == foreign_entry(other)}")
+    Out.println("{handed(one_of(zero))} {handed(one_of(zero + 1))} {listed(zero)} {listed(zero + 1)} {typed()} {seven()}")
+    if maybe(zero) is Some(f) { Out.println("{handed(f)} {maybe(zero + 1) is None}") }
+    Out.println("{function().call((4,))} {shown(valued(zero))} {shown(valued(zero + 1))} {shown(valued(zero + 2))}")
+}

@@ -377,6 +377,12 @@ fn an_address_is_the_same_as_a_number_and_back() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_is_worked_out_while_compiling_never_holds_an_address_of_the_compiler() {
+    part_of_a_table("addresses_worked_out", 60);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn an_alloc_takes_over_only_memory_that_it_made() {
     part_of_a_table("taken_over", 1500);
 }

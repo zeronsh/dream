@@ -13,7 +13,7 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix
 HEAD = """@trusted
 
 use std.c.{Foreign, Function, Outside}
-use std.intrinsics.{addr_of, addr_of_mut, fn_addr, foreign_entry, int_to_ptr, loose_cast, on_arm, on_riscv, ptr_to_int, slice_ptr, switch_stack, thread_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr, foreign_entry, foreign_pointer, int_to_ptr, loose_cast, on_arm, on_riscv, ptr_to_int, slice_ptr, switch_stack, thread_ptr}
 
 foreign "c" {
     fn abs(x: i32) -> i32
@@ -105,6 +105,8 @@ USES = {
     "taken away": "Out.println(\"|{number -% AT.address() == 0}|\")",
     "read": "Out.println(\"|{int_to_ptr<u8>(number).load() == AT.cast<u8>().load()}|\")",
     "called": "let f: Function<(i64,), i64> = Function.at(int_to_ptr<u8>(number)); provide Foreign = Outside {}; Out.println(\"|{f.call((21i64,)) == 42}|\")",
+    "called by its address": "Out.println(\"|{foreign_pointer<(i64,), i64>(int_to_ptr<u8>(number), (21i64,)) == 42}|\")",
+    "called where it is taken": "Out.println(\"|{foreign_pointer<(i64,), i64>(AT, (21i64,)) == 42 && number != 0}|\")",
     "called in C": "let f: Function<(i32,), i32> = Function.at(int_to_ptr<u8>(number)); provide Foreign = Outside {}; Out.println(\"|{f.call((-42i32,)) == 42}|\")",
 }
 STACK = """var side = Side { away: 0, into: 0 }
@@ -131,7 +133,7 @@ def program(case):
 
 
 def every():
-    fits = lambda source, use: {"called": SOURCES[source][2] == "code", "called in C": SOURCES[source][2] == "code of C", "read": SOURCES[source][2] == "place"}.get(use, True)
+    fits = lambda source, use: {"called": SOURCES[source][2] == "code", "called by its address": SOURCES[source][2] == "code", "called where it is taken": SOURCES[source][2] == "code", "called in C": SOURCES[source][2] == "code of C", "read": SOURCES[source][2] == "place"}.get(use, True)
     all_ = [(s, n, w, u) for s in SOURCES for n in NUMBERS for w in WAYS for u in USES if fits(s, u)]
     return all_ + [("a function for C", n, w, "a stack begins there") for n in NUMBERS for w in WAYS]
 

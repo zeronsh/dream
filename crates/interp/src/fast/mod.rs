@@ -50,6 +50,7 @@ pub struct Vm<'m> {
     stacks: Vec<Stack>,
     stack: usize,
     thread: u64,
+    skipped: u32,
 }
 
 pub enum Target {
@@ -80,7 +81,16 @@ impl<'m> Vm<'m> {
             stacks: vec![],
             stack: 0,
             thread: 0,
+            skipped: 0,
         }
+    }
+    pub fn put_elsewhere(&mut self) {
+        const PLACES: u32 = 7;
+        self.mem.leave_out(PLACES as usize);
+        self.skipped = PLACES;
+    }
+    fn function_at(&self, addr: u64) -> Option<FuncId> {
+        addr_func(self.m.narrow, addr).and_then(|f| f.0.checked_sub(self.skipped)).map(FuncId)
     }
     pub fn hook(&mut self, f: FuncId) {
         self.hooked.insert(f);
@@ -95,13 +105,13 @@ impl<'m> Vm<'m> {
         self.mem.slice(p.w[0], len)
     }
     pub fn global(&mut self, g: GlobalId) -> Res<u64> {
-        materialize(self.m, &mut self.globals, &mut self.mem, g)
+        materialize(self.m, self.skipped, &mut self.globals, &mut self.mem, g)
     }
     pub fn resolve(&self, addr: u64) -> Target {
         if addr == 0 {
             return Target::Null;
         }
-        if let Some(f) = addr_func(self.m.narrow, addr) {
+        if let Some(f) = self.function_at(addr) {
             return if (f.0 as usize) < self.m.decls.len() { Target::Func(f) } else { Target::Invalid };
         }
         if addr_cont(self.m.narrow, addr).is_some() {
@@ -122,9 +132,9 @@ impl<'m> Vm<'m> {
         let k = f.0 as usize;
         if self.codes[k].is_none() {
             let body = self.m.bodies[f].as_ref().unwrap();
-            let Vm { m, globals, mem, .. } = self;
+            let Vm { m, globals, mem, skipped, .. } = self;
             let mut failed = None;
-            let code = decode(m, f, body, &mut |g| match materialize(m, globals, mem, g) {
+            let code = decode(m, *skipped, f, body, &mut |g| match materialize(m, *skipped, globals, mem, g) {
                 Ok(a) => a,
                 Err(e) => {
                     failed = Some(e);
@@ -242,7 +252,7 @@ impl<'m> Vm<'m> {
                 entry = self.mem.read_word(to + k * self.mem.word())?;
             }
         }
-        match addr_func(self.m.narrow, entry) {
+        match self.function_at(entry) {
             Some(f) if (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
             _ => ub("switch to a stack that was not prepared"),
         }
@@ -264,7 +274,7 @@ pub(crate) fn val_of(ty: Type, w: &[u64]) -> Val {
     v
 }
 
-fn materialize(m: &Module, map: &mut [u64], mem: &mut FastMem, g: GlobalId) -> Res<u64> {
+fn materialize(m: &Module, skipped: u32, map: &mut [u64], mem: &mut FastMem, g: GlobalId) -> Res<u64> {
     let mut work = vec![g];
     while let Some(&g) = work.last() {
         let d = &m.globals[g];
@@ -292,7 +302,7 @@ fn materialize(m: &Module, map: &mut [u64], mem: &mut FastMem, g: GlobalId) -> R
         }
         for (off, s, add) in &d.relocs {
             let to = match s {
-                Sym::Func(f) => crate::memory::func_addr(m.narrow, *f),
+                Sym::Func(f) => crate::memory::func_addr(m.narrow, FuncId(f.0 + skipped)),
                 Sym::Global(t) => map[t.0 as usize],
             };
             mem.write_word(p + *off as u64, to.wrapping_add(*add as u64))?;

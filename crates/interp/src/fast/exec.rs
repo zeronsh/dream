@@ -617,7 +617,7 @@ impl Vm<'_> {
         Ok(if failed { Err(v) } else { Ok(v) })
     }
     fn indirect(&self, p: u64, s: SigId) -> Res<FuncId> {
-        let Some(f) = addr_func(self.m.narrow, p).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
+        let Some(f) = self.function_at(p).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
         let (d, s) = (&self.m.decls[f].sig, &self.m.sigs[s]);
         if !std::ptr::eq(d, s) && !can_be_called_as(d, s) {
             return ub("indirect call with a signature that differs from the callee's");

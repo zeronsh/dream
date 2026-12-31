@@ -14,6 +14,7 @@ pub struct Shape {
 pub enum Field {
     Func,
     Null,
+    Number,
     Hidden { cases: Vec<Case> },
     Refused(String),
     Ptr { to: usize, count: Count },
@@ -52,6 +53,7 @@ pub struct Blob {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub blobs: Vec<Blob>,
+    pub numbers: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +129,7 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
     let mut seen: FxHashSet<(u64, usize)> = FxHashSet::default();
     let mut links: Vec<(u64, Target)> = vec![];
     let mut empty: Vec<(u64, u8)> = vec![];
+    let mut numbers: Vec<u64> = vec![];
     let mut note = |addr: u64, len: u64, align_log2: u8| {
         let (region, start) = vm.mem.split(addr);
         if !ranges.contains_key(&region) {
@@ -155,6 +158,7 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                     t @ Target::Func(_) => links.push((here, t)),
                     _ => return bad("a function pointer does not point to a function"),
                 },
+                Field::Number => numbers.push(word(here)?),
                 Field::Refused(why) => return Err(Error::Refused(why.clone())),
                 Field::Null if word(here)? == 0 => {}
                 Field::Null => return bad("a pointer that is known while compiling can only be the null pointer"),
@@ -270,7 +274,18 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
         b.links.sort_by_key(|l| l.0);
         b.links.dedup();
     }
-    Ok(Image { blobs })
+    Ok(Image { blobs, numbers })
+}
+
+pub fn may_hold_an_address(vm: &Vm, m: &Module, image: &Image, is_of_std: impl Fn(FuncId) -> bool) -> bool {
+    let is_place = |w: &[u8]| {
+        let at = w.iter().rev().fold(0, |n, b| n << 8 | *b as u64);
+        at != 0 && !matches!(vm.resolve(at), Target::Null | Target::Invalid)
+    };
+    let makes_a_number = |f: &Function| f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::PtrToInt, ..)));
+    let holds = |b: &Blob| b.data.chunks_exact(vm.mem.word() as usize).any(is_place);
+    let mut all = m.bodies.iter_enumerated().filter(|(_, b)| b.as_ref().is_some_and(makes_a_number)).map(|(f, _)| f).peekable();
+    all.peek().is_some() && (image.blobs.iter().any(holds) || !all.all(is_of_std))
 }
 
 impl Image {

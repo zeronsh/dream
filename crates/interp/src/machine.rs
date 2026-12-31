@@ -1,3 +1,4 @@
+use crate::hidden;
 use crate::memory::*;
 use crate::pure::{active_lanes, eval, natural, quick, whole};
 use crate::sem;
@@ -140,7 +141,7 @@ enum Fiber {
 }
 
 pub struct Machine<'m> {
-    m: &'m Module,
+    pub(crate) m: &'m Module,
     pub mem: Memory,
     pub limits: Limits,
     pub fuel: u64,
@@ -158,6 +159,7 @@ pub struct Machine<'m> {
     thread: Option<Val>,
     replaced: Option<(FuncId, &'m Function)>,
     pub watch_pointers: bool,
+    pub(crate) hides: bool,
     pub wanted: Vec<(u32, u32)>,
 }
 
@@ -211,6 +213,7 @@ impl<'m> Machine<'m> {
             thread: None,
             replaced: None,
             watch_pointers: false,
+            hides: false,
             wanted: vec![],
         })
     }
@@ -440,11 +443,11 @@ impl<'m> Machine<'m> {
     }
 
     #[inline]
-    fn small(&self, v: Value) -> Small {
+    pub(crate) fn small(&self, v: Value) -> Small {
         self.stack.regs[self.stack.frames.last().unwrap().regs + v.0 as usize]
     }
     #[inline]
-    fn set_small(&mut self, v: Value, x: Small) {
+    pub(crate) fn set_small(&mut self, v: Value, x: Small) {
         let base = self.stack.frames.last().unwrap().regs;
         self.stack.regs[base + v.0 as usize] = x;
     }
@@ -574,12 +577,12 @@ impl<'m> Machine<'m> {
             return Ok(self.outcome(is_ok));
         }
         loop {
-            if let Some(end) = self.stretch()? {
+            if let Some(end) = if self.hides { self.stretch::<true>()? } else { self.stretch::<false>()? } {
                 return Ok(end);
             }
         }
     }
-    fn stretch(&mut self) -> Res<Option<Outcome>> {
+    fn stretch<const HIDES: bool>(&mut self) -> Res<Option<Outcome>> {
         let fr = self.stack.frames.last().unwrap();
         let (f, base) = (self.body(fr.func), fr.regs);
         loop {
@@ -587,7 +590,7 @@ impl<'m> Machine<'m> {
             let bd = &f.blocks[fr.block];
             let mut ip = fr.ip;
             while let Some(&i) = bd.insts.get(ip) {
-                let done = self.burn(1).and_then(|_| self.directly(f, i, base));
+                let done = self.burn(1).and_then(|_| if HIDES && self.kept_hidden(f, i)? { Ok(true) } else { self.directly(f, i, base) });
                 if matches!(done, Ok(true)) {
                     ip += 1;
                     continue;
@@ -610,6 +613,9 @@ impl<'m> Machine<'m> {
             }
             self.stack.frames.last_mut().unwrap().ip = ip;
             self.burn(1)?;
+            if HIDES && self.chooses_by_an_address(f, &bd.term) {
+                return hidden::decides();
+            }
             match bd.term {
                 Term::None => return ub("unterminated block"),
                 Term::Jump(t) => self.goto(f, t),

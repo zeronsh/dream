@@ -1,0 +1,49 @@
+@trusted
+
+use std.intrinsics.{addr_of, int_to_ptr, loose_cast, slice_ptr}
+
+const LIST: [u32; 4] = [11, 22, 33, 44]
+
+struct Place { at: usize, count: usize }
+
+@noinline
+fn number() -> usize { slice_ptr("a text".bytes()).address() }
+
+@noinline
+fn place(skipped: usize) -> Place {
+    if skipped > 4 { return Place { at: 0, count: 0 } }
+    Place { at: slice_ptr(LIST).add(skipped).address(), count: 4 - skipped }
+}
+
+@noinline
+fn rest(of: usize) -> usize { slice_ptr("a text".bytes()).address() % of }
+
+@noinline
+fn is_even() -> bool { slice_ptr("a text".bytes()).address() % 2 == 0 }
+
+@noinline
+fn is_before() -> bool { slice_ptr("a text".bytes()).address() < slice_ptr(LIST).address() }
+
+@noinline
+fn half() -> u32 {
+    let p = slice_ptr("a text".bytes())
+    loose_cast<ptr<u8>, u32>(addr_of(p)).load()
+}
+
+@noinline
+fn distance() -> usize { slice_ptr(LIST).add(3).address() - slice_ptr(LIST).address() }
+
+@noinline
+fn is_nothing() -> bool { slice_ptr("a text".bytes()).address() == 0 }
+
+fn main()
+    needs Out
+{
+    let text = slice_ptr("a text".bytes()).address()
+    let list = slice_ptr(LIST).address()
+    Out.println("{int_to_ptr<u8>(number()).load()} {number() == text}")
+    let two = place(2)
+    Out.println("{two.at == list + 8} {two.count}")
+    Out.println("{rest(4096) == text % 4096} {rest(7) == text % 7} {is_even() == (text % 2 == 0)}")
+    Out.println("{is_before() == (text < list)} {half() == text as u32} {distance()} {is_nothing()}")
+}

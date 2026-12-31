@@ -1,0 +1,9 @@
+a name, a wide name, second, wide, third
+5 in a struct, one, two, 4 in a tuple
+in an option, true
+wide in an option
+in an array, one of two, two of two
+one, two, many
+a value, a wide value, -7, nothing
+by a closure, true
+5 a text 6 true 98

@@ -1,0 +1,58 @@
+use std.c.CStr
+
+enum Value {
+    Name(CStr)
+    Number(i64)
+}
+
+@noinline
+fn title() -> CStr { "a title" }
+
+@noinline
+fn named() -> Value { Name("hello") }
+
+@noinline
+fn one(n: i32) -> Value { if n == 0 { Name("zero") } else { Number(n as i64) } }
+
+fn show(v: Value)
+    needs Out, Alloc
+{
+    match v {
+        Name(t) => Out.println("name {t.to_string()}")
+        Number(n) => Out.println("number {n}")
+    }
+}
+
+fn name_of(code: u32) -> CStr {
+    var bits = 0
+    var rest = code
+    while rest != 0 {
+        if rest % 3 == 1 { bits += 1 }
+        if rest % 5 == 2 { bits += 3 }
+        rest /= 2
+    }
+    var weight = 0u32
+    for i in 0..code % 9 {
+        weight = weight *% 7 +% i ^ code
+        if weight % 11 == 4 { weight +%= 3 }
+    }
+    match (bits + weight as i32 & 7) % 6 {
+        0 => "nothing"
+        1 => "a color"
+        2 => "a depth"
+        3 => "a stencil"
+        4 => "a frame"
+        _ => "many"
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(title().to_string())
+    show(named())
+    show(one(0))
+    show(one(3))
+    Out.println("{name_of(16384)} {name_of(256)} {name_of(1024)} {name_of(17664)}")
+    for i in 0..4u32 { Out.println("{name_of(i)} {name_of(i * 77)}") }
+}

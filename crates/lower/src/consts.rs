@@ -150,9 +150,10 @@ struct Shapes<'c, 'a> {
     index: FxHashMap<Ty, usize>,
     hidden: &'c [(Content, Option<Ty>, dream_ir::GlobalId)],
     varies: bool,
+    with_numbers: bool,
 }
 fn varies(cx: &Cx, ty: Ty) -> bool {
-    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &[], varies: false };
+    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &[], varies: false, with_numbers: false };
     shapes.of(ty);
     shapes.varies
 }
@@ -220,6 +221,7 @@ impl Shapes<'_, '_> {
                 Tag::Direct { ty } => self.variants(l, variants, ty, 0, None, at, out),
                 Tag::Niche { ty, off, dataful, .. } => self.variants(l, variants, ty, off as u64, Some(dataful), at, out),
             },
+            (TyKind::Int(_), _) if self.with_numbers && l.size >= self.cx.word() as u64 => out.push((at, Field::Number)),
             (TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..), _) => {}
             _ => {
                 let t = self.cx.p.ty_str(l.ty);
@@ -247,6 +249,7 @@ impl Shapes<'_, '_> {
 
 pub(crate) const DEPENDS_ON_ITSELF: &str = "E0902";
 const LITTLE_STACK: u64 = 16 << 10;
+const HOLDS_AN_ADDRESS: &str = "it holds the address of something as a number, and where something lies is not known while compiling: keep the pointer or the text itself, and take its address in a function";
 
 #[derive(Default)]
 struct Ran {
@@ -388,13 +391,31 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     let mut hidden = child.t.behind.lock().unwrap().hidden();
     child.t.behind.lock().unwrap().shown().into_iter().for_each(|(of, to)| cx.show_as(of, to));
     hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);
-    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden, varies: false };
-    let shape = shapes.of(ty);
+    let shapes_of = |with_numbers: bool| {
+        let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden, varies: false, with_numbers };
+        (shapes.of(ty), shapes.list)
+    };
+    let (shape, shapes) = shapes_of(false);
+    let is_of_std = |f: dream_ir::FuncId| order.get(f.0 as usize).is_none_or(|f| cx.p.is_std(child.inst_of(*f).key.def));
     let run = |stack: u64| {
         let limits = Limits { fuel: cx.fuel, stack, ..Limits::default() };
         let refused = Rc::new(RefCell::new(None));
         let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, has_files: !cx.everywhere, refused: refused.clone() }));
-        let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
+        let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes, shape);
+        let image = image.and_then(|image| {
+            let is_known = !comptime::may_hold_an_address(&vm, &module, &image, is_of_std) || {
+                let (shape, shapes) = shapes_of(true);
+                let numbers = |elsewhere: bool| {
+                    let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, has_files: !cx.everywhere, refused: refused.clone() }));
+                    if elsewhere {
+                        vm.put_elsewhere();
+                    }
+                    comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes, shape).map(|image| image.numbers)
+                };
+                numbers(false) == numbers(true)
+            };
+            if is_known { Ok(image) } else { Err(comptime::Error::Refused(HOLDS_AN_ADDRESS.into())) }
+        });
         (image, refused, vm.stopped_at, cx.fuel - vm.fuel)
     };
     let (image, refused, stopped_at, steps) = match run(LITTLE_STACK) {

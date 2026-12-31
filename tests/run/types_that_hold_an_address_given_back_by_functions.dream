@@ -1,0 +1,121 @@
+@trusted
+
+use std.c.{CStr, WStr}
+use std.intrinsics.slice_ptr
+
+const NAMES: [CStr; 3] = ["first", "second", "third"]
+const WIDE: WStr = "wide"
+
+struct Named { number: i32, name: CStr }
+struct Pair { first: CStr, second: WStr }
+
+enum Value {
+    Name(CStr)
+    Wide(WStr)
+    Number(i64)
+    Nothing
+}
+
+@noinline
+fn name() -> CStr { "a name" }
+
+@noinline
+fn wide() -> WStr { "a wide name" }
+
+@noinline
+fn of_a_constant() -> CStr { NAMES[1] }
+
+@noinline
+fn wide_of_a_constant() -> WStr { WIDE }
+
+@noinline
+fn picked(n: usize) -> CStr { NAMES[n] }
+
+@noinline
+fn in_a_struct(n: i32) -> Named { Named { number: n + 1, name: "in a struct" } }
+
+@noinline
+fn in_a_pair() -> Pair { Pair { first: "one", second: "two" } }
+
+@noinline
+fn in_a_tuple() -> (i32, CStr) { (4, "in a tuple") }
+
+@noinline
+fn in_an_option(n: i32) -> CStr? { if n > 2 { Some("in an option") } else { None } }
+
+@noinline
+fn wide_in_an_option() -> WStr? { Some("wide in an option") }
+
+@noinline
+fn in_an_array() -> [CStr; 1] { ["in an array"] }
+
+@noinline
+fn in_two() -> [CStr; 2] { ["one of two", "two of two"] }
+
+@noinline
+fn matched(n: i32) -> CStr {
+    match n {
+        1 => "one"
+        2 => "two"
+        _ => "many"
+    }
+}
+
+@noinline
+fn valued(n: i32) -> Value {
+    match n {
+        0 => Name("a value")
+        1 => Wide("a wide value")
+        2 => Number(-7)
+        _ => Nothing
+    }
+}
+
+@noinline
+fn made(call: fn(i32) -> CStr) -> CStr { call(3) }
+
+@noinline
+fn by_a_closure() -> CStr { made(|n| if n == 3 { "by a closure" } else { "wrong" }) }
+
+@noinline
+fn number_of(n: usize) -> usize { NAMES[n].address() }
+
+@noinline
+fn bytes() -> [u8] { "bytes".bytes() }
+
+@noinline
+fn text() -> str { "a text" }
+
+@noinline
+fn length() -> usize { name().len() }
+
+@noinline
+fn is_same() -> bool { NAMES[0].address() == NAMES[0].address() }
+
+fn shown(v: Value) -> String
+    needs Alloc
+{
+    match v {
+        Name(t) => t.to_string()
+        Wide(t) => t.to_string()
+        Number(n) => "{n}"
+        Nothing => "nothing"
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{name()}, {wide().to_string()}, {of_a_constant()}, {wide_of_a_constant().to_string()}, {picked(2)}")
+    let s = in_a_struct(4)
+    let p = in_a_pair()
+    let t = in_a_tuple()
+    Out.println("{s.number} {s.name}, {p.first}, {p.second.to_string()}, {t.0} {t.1}")
+    if in_an_option(3) is Some(n) { Out.println("{n}, {in_an_option(1) is None}") }
+    if wide_in_an_option() is Some(n) { Out.println(n.to_string()) }
+    Out.println("{in_an_array()[0]}, {in_two()[0]}, {in_two()[1]}")
+    Out.println("{matched(1)}, {matched(2)}, {matched(3)}")
+    Out.println("{shown(valued(0))}, {shown(valued(1))}, {shown(valued(2))}, {shown(valued(3))}")
+    Out.println("{by_a_closure()}, {number_of(2) == NAMES[2].address()}")
+    Out.println("{bytes().len} {text()} {length()} {is_same()} {slice_ptr(bytes()).load()}")
+}

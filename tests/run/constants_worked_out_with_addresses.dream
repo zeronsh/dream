@@ -1,0 +1,58 @@
+@trusted
+
+use std.alloc.Heap
+use std.c.{CStr, Function}
+use std.intrinsics.{foreign_entry, slice_ptr}
+
+const NAMES: [CStr; 2] = ["one", "two"]
+const POWERS: [u64; 64] = powers()
+const LISTED: [u64; 64] = listed()
+const DISTANCE: usize = distance()
+const LENGTH: usize = NAMES[1].len()
+const DOUBLED: Function<(i32,), i32> = Function.at(foreign_entry(doubled))
+const FOUND: [Found; 3] = [Text("a text"), Number(1 << 33), Nothing]
+const IS_NOTHING: bool = slice_ptr("a text".bytes()).address() == 0
+
+enum Found {
+    Text(str)
+    Number(u64)
+    Nothing
+}
+
+foreign fn doubled(x: i32) -> i32 { x * 2 }
+
+fn powers() -> [u64; 64] {
+    var all = [0u64; 64]
+    for i in 0..64usize { all[i] = 1 << i as u32 }
+    all
+}
+
+fn listed() -> [u64; 64] {
+    provide Alloc = Heap {}
+    var list: Vec<u64> = []
+    for i in 0..64u32 { list.push(1 << i) }
+    list.sort()
+    var all = [0u64; 64]
+    for i in 0..64usize { all[i] = list[i] }
+    all
+}
+
+fn distance() -> usize {
+    let list = [1u32, 2, 3, 4]
+    slice_ptr(list).add(3).address() - slice_ptr(list).address()
+}
+
+fn main()
+    needs Out
+{
+    var same = 0
+    for i in 0..64usize { if POWERS[i] == LISTED[i] && POWERS[i] == 1 << i as u32 { same += 1 } }
+    Out.println("{same} {DISTANCE} {LENGTH} {IS_NOTHING}")
+    for f in FOUND {
+        match f {
+            Text(t) => Out.println(t)
+            Number(n) => Out.println("{n}")
+            Nothing => Out.println("nothing")
+        }
+    }
+}
