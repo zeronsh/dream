@@ -1043,7 +1043,7 @@ impl<'a> Checker<'a> {
     pub fn slot(&mut self, op: &Operand, slot: usize, wraps: bool, exclusive: bool) -> Set {
         let views = |c: &mut Self, v: Val| v.views(&mut c.s.sets);
         let exclusive = exclusive && op.mode == Mode::Mut;
-        if slot == OWNED && (op.sliced || is_view(op.ty) || matches!(op.ty.kind(), TyKind::Slice(_))) && self.gives_memory_by_a_function(op.ty) {
+        if slot == OWNED && (op.sliced || is_view(op.ty) || matches!(op.ty.kind(), TyKind::Slice(_))) && self.gives_memory(op.ty) {
             let v = op.place.map_or(op.val, |pl| pl.val);
             let held = v.all(&mut self.s.sets);
             return self.regions(held);
@@ -1084,6 +1084,14 @@ impl<'a> Checker<'a> {
     pub fn gives_memory_by_a_function(&mut self, t: Ty) -> bool {
         Builder { p: self.p, props: &mut self.s.props }.holds_what_gives_memory(t)
     }
+    fn gives_memory(&mut self, t: Ty) -> bool {
+        if self.gives_memory_by_a_function(t) {
+            return true;
+        }
+        let body = self.b;
+        let inside = self.own_closures_in(t);
+        inside.into_iter().filter_map(|c| body.closures.raw.get(c as usize)).any(|c| [c.ret].iter().chain(c.fails.iter()).any(|t| self.props(*t) & props::O != 0))
+    }
     fn only_reads(&mut self, op: &Operand, slot: usize, lent: bool) -> bool {
         if let Some(item) = self.item_of(op.ty) {
             let item = item.subst(&self.copied);
@@ -1091,7 +1099,7 @@ impl<'a> Checker<'a> {
         }
         let k = self.props(op.ty);
         let through_views = slot != OWNED && (lent || !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_))) && k & props::EXCLUSIVE == 0;
-        k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views) && !self.gives_memory_by_a_function(op.ty)
+        k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views) && !self.gives_memory(op.ty)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool, seen: Option<&Viewed>) -> Set {
         let mut out = Set::EMPTY;

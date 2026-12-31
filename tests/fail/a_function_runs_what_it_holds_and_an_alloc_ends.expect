@@ -1,0 +1,76 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:31:5
+   |
+30 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+31 |     of_a_pair((move || [x, x].to_vec(), 1))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:38:5
+   |
+37 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+38 |     of_a_struct(Holds { f: move || [x, x].to_vec(), n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:45:5
+   |
+44 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+45 |     of_an_enum(One.Yes(move || [x, x].to_vec()))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:53:5
+   |
+51 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+52 |     let l = Holds { f: move || [x, x].to_vec(), n: 1 }
+53 |     of_a_view(l)
+   |     ^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:61:5
+   |
+59 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+60 |     let l = [move || [x, x].to_vec()]
+61 |     of_a_list(l)
+   |     ^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:69:5
+   |
+67 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+68 |     let l: Vec<_> = [move || [x, x].to_vec()]
+69 |     of_a_vec(l)
+   |     ^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:76:5
+   |
+75 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+76 |     of_a_closure(Holds { f: move || move || [x, x].to_vec(), n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+   --> tests/fail/a_function_runs_what_it_holds_and_an_alloc_ends.dream:103:5
+    |
+102 |     provide Makes<Vec<u64>> = Lists { n: 7 }
+    |                               -------------- the handler comes from here
+103 |     of_a_service<Vec<u64>>()
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+8 errors; `dream explain E0504` tells more

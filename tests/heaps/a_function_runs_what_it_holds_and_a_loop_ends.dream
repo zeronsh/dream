@@ -1,0 +1,119 @@
+struct Holds<F> { f: F, n: usize }
+
+enum One<F> { No, Yes(F) }
+
+fn of_a_pair<U, F: move fn() -> U>(move h: (F, usize)) -> U { (h.0)() }
+
+fn of_a_struct<U, F: move fn() -> U>(move h: Holds<F>) -> U { (h.f)() }
+
+fn of_an_enum<U, F: move fn() -> U>(move h: One<F>) -> U {
+    match h {
+        Yes(f) => f()
+        No => panic("none")
+    }
+}
+
+fn of_a_view<U, F: move fn() -> U>(h: view Holds<F>) -> U { (h.f)() }
+
+fn of_a_list<U, F: move fn() -> U>(h: [F]) -> U { h[0]() }
+
+fn of_a_vec<U, F: move fn() -> U>(h: Vec<F>) -> U { h[0]() }
+
+fn of_a_closure<U, G: move fn() -> U, F: move fn() -> G>(move h: Holds<F>) -> U {
+    let g = (h.f)()
+    g()
+}
+
+fn over(k: u64) -> u64
+    needs Alloc
+{
+    let a = [k; 40]
+    let b: Vec<u64> = [k, k]
+    var s = b[1]
+    for x in a { s += x }
+    s
+}
+
+fn pair(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    for x in q { return of_a_pair((move || [x, x].to_vec(), 1)) }
+    []
+}
+
+fn held(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    var i = 0
+    while i < q.len {
+        let x = q[i]
+        i += 1
+        let r = of_a_struct(Holds { f: move || [x, x].to_vec(), n: 1 })
+        return r
+    }
+    []
+}
+
+fn one(q: [u64]) -> String
+    needs Alloc
+{
+    var r = "".to_string()
+    for x in q {
+        r = of_an_enum(One.Yes(move || "{x}{x}".to_string()))
+        break
+    }
+    r
+}
+
+fn seen(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    for x in q {
+        let l = Holds { f: move || [x, x].to_vec(), n: 1 }
+        return of_a_view(l)
+    }
+    []
+}
+
+fn listed(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    for x in q {
+        let l = [move || [x, x].to_vec()]
+        return of_a_list(l)
+    }
+    []
+}
+
+fn in_a_vec(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    for x in q {
+        let l: Vec<_> = [move || [x, x].to_vec()]
+        return of_a_vec(l)
+    }
+    []
+}
+
+fn given(q: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    for x in q { return of_a_closure(Holds { f: move || move || [x, x].to_vec(), n: 1 }) }
+    []
+}
+
+test "what a closure in a value makes in a loop is there after the loop" {
+    provide Alloc = Heap {}
+    let q = [7u64, 8]
+    let (a, b, c) = (pair(q), held(q), one(q))
+    let (d, e) = (seen(q), listed(q))
+    let (f, g) = (in_a_vec(q), given(q))
+    expect over(3) == 123
+    expect a[..] == [7, 7]
+    expect b[..] == [7, 7]
+    expect c == "77"
+    expect d[..] == [7, 7]
+    expect e[..] == [7, 7]
+    expect f[..] == [7, 7]
+    expect g[..] == [7, 7]
+}

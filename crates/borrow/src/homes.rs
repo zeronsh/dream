@@ -359,10 +359,11 @@ impl<'a> Checker<'a> {
         let mentions = |t: Ty| t.any(&mut |t| t == sig.ret);
         let is_free = matches!(sig.generics.params.get(i as usize)?.kind, GenericKind::Type) && !sig.generics.bounds.iter().any(|b| mentions(b.ty) || b.trait_.args.iter().any(|t| mentions(*t)));
         let is_callback = |q: &Param| flow::callback_type(q.ty, &sig.generics).is_some();
-        if !is_free || sig.params.iter().any(|q| !is_callback(q) && mentions(q.ty)) {
+        if !is_free || sig.params.iter().any(|q| !is_callback(q) && mentions(flow::with_callbacks_in_place(q.ty, &sig.generics))) || sig.needs.iter().chain(&sig.fails).any(|t| mentions(*t)) {
             return None;
         }
-        Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
+        let makers: Vec<Operand> = sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect();
+        Some(makers).filter(|all| !all.is_empty())
     }
 
     pub fn all_that_can_be_in_it(&mut self, (callee, sig, contract): (Callee, Option<&FnSig>, &Flow), asked: Ty, actual: Ty, first: usize) -> Option<Sources> {
@@ -397,7 +398,7 @@ impl<'a> Checker<'a> {
         let mut all = !flow::sources_of(!0);
         for (i, q) in sig.params.iter().enumerate() {
             let Some(ft) = flow::callback_type(q.ty, &sig.generics) else {
-                if through(q.ty) && flow::holds_a_callback(self.p, q.ty) {
+                if through(q.ty) && flow::holds_a_callback(self.p, flow::with_callbacks_in_place(q.ty, &sig.generics)) {
                     return None;
                 }
                 all |= if through(q.ty) { flow::sources_of(1 << i) } else { 0 };

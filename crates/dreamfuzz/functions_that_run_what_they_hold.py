@@ -31,7 +31,7 @@ WAYS = {
     'a Vec': ('fn way<U, F: move fn(usize) -> U>(move h: Vec<F>) -> U { (h[0])(1) }', f'way([{BODY}])'),
     'a Vec, in turns': ('fn way<U, F: move fn(usize) -> U>(move h: Vec<F>) -> U { for f in h { return f(1) }; panic("") }', f'way([{BODY}])'),
     'a Vec, lent': ('fn way<U, F: move fn(usize) -> U>(h: [F]) -> U { (h[0])(1) }', f'{{ let l = [{BODY}]; way(l) }}'),
-    'a Vec, mapped': ('fn way<U, F: move fn(usize) -> U>(h: [F]) -> Vec<U> needs Alloc { var out: Vec<U> = []; for f in h { out.push(f(1)) }; out }', f'{{ let l = [{BODY}]; let r = way(l); r[0] }}'),
+    'a Vec, mapped': ('fn way<U, F: move fn(usize) -> U>(h: [F]) -> Vec<U> needs Alloc { var out: Vec<U> = []; for f in h { out.push(f(1)) }; out }', f'{{ let l = [{BODY}]; var r = way(l); r.pop() else {{ panic("") }} }}'),
     'a pair of two': ('fn way<U, F: move fn(usize) -> U, G: move fn(usize) -> U>(move h: (F, G), a: bool) -> U { if a { (h.0)(1) } else { (h.1)(1) } }', f'way(({BODY}, {BODY}), q[0] == 7)'),
     'an enum': ('enum One<F> { No, Yes(F) }\nfn way<U, F: move fn(usize) -> U>(move h: One<F>) -> U { match h { Yes(f) => f(1), No => panic("") } }', f'way(One.Yes({BODY}))'),
     'a fn of a fn': ('fn way<U, G: move fn(usize) -> U, F: move fn(usize) -> G>(move h: Holds<F>) -> U { let g = (h.f)(1); g(1) }', f'way(Holds {{ f: {{ let g = {BODY}; move |_: usize| g }}, n: 1 }})'),
@@ -40,7 +40,7 @@ WAYS = {
     'an option out': ('fn way<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U? { Some((h.f)(1)) }', f'(way(Holds {{ f: {BODY}, n: 1 }}) else {{ panic("") }})'),
     'gives an option': ('fn way<U, F: move fn(usize) -> U?>(move h: Holds<F>) -> U { (h.f)(1) else { panic("") } }', f'way(Holds {{ f: move |_: usize| Some(BODY), n: 1 }})'),
     'by a callback': ('fn way<U, R, F: move fn(usize) -> U>(move h: Holds<F>, turn: fn(move U) -> R) -> R { turn((h.f)(1)) }', f'way(Holds {{ f: {BODY}, n: 1 }}, |x| x)'),
-    'fails': ('struct Bad<U> { u: U }\nfn we<U, F: move fn(usize) -> U>(move h: Holds<F>) fails Bad<U> { fail Bad { u: (h.f)(1) } }', f'{{ let r = try we(Holds {{ f: {BODY}, n: 1 }}); match r {{ Err(e) => e.u, Ok(_) => panic("") }} }}'),
+    'fails': ('struct Bad<U> { u: U }\nfn we<U, F: move fn(usize) -> U>(move h: Holds<F>) fails Bad<U> { fail Bad { u: (h.f)(1) } }', f'{{ let r = try we(Holds {{ f: {BODY}, n: 1 }}); match r {{ Err(move e) => e.u, Ok(_) => panic("") }} }}'),
     'a service, fn': ('service Runs { fn go<U, F: move fn(usize) -> U>(move h: Holds<F>) -> U from h }\nstruct R0 {}\nimpl Runs for R0 { fn go<U, F: move fn(usize) -> U>(self, move h: Holds<F>) -> U from h { (h.f)(1) } }', f'{{ provide Runs = R0 {{}}; Runs.go(Holds {{ f: {BODY}, n: 1 }}) }}'),
     'out of a once fn, a struct': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; way(move || Holds {{ f: move a, n: 1 }}) }}'),
     'out of a once fn that lends': ('fn way<U, F: move fn(usize) -> U>(g: once fn() -> Holds<F>) -> U { let h = g(); (h.f)(1) }', f'{{ let a = {BODY}; way(|| Holds {{ f: move a, n: 1 }}) }}'),
@@ -66,8 +66,48 @@ GIVES = {
 }
 MEMORY = {"gives a closure": ("a view of what stays",), "a pair of two": ("a number of its list",)}
 
+MADE = {
+    "a list it makes": ("[p[0], p[1]].to_vec()", "Vec<u64>", "v[0]"),
+    "a text it makes": ("\"{p[0]}\".to_string()", "String", "if v == \"7\" { 7u64 } else { 0 }"),
+}
+SERVICE = 'service Makes<U> { fn make(p: [u64; 2]) -> U }\nstruct R0 {}\nimpl Makes<RET> for R0 { fn make(self, p: [u64; 2]) -> RET needs Alloc { BODY } }\n'
+ONE = SERVICE + "fn way<U>(p: [u64; 2]) -> U needs Makes<U> { Makes<U>.make(p) }"
+BESIDE = SERVICE + "fn way<U>(p: [u64; 2], f: fn() -> U, a: bool) -> U needs Makes<U> { if a { Makes<U>.make(p) } else { f() } }"
+BY_SERVICES = {
+    "a service with a type": (ONE, "way<RET>(p)"),
+    "a service with a type, beside a fn": (BESIDE, 'way<RET>(p, || panic(""), p[1] == 8)'),
+    "a service with a type that ends": (ONE, "{ provide Makes<RET> = R0 {}; way<RET>(p) }"),
+    "a service with a type that ends, beside a fn": (BESIDE, '{ provide Makes<RET> = R0 {}; way<RET>(p, || panic(""), p[1] == 8) }'),
+}
+LEAVES = {
+    "a for, by return": ("RET", "for x in q { let p = [x, q[1]]; return CALL }; panic(\"\")", True),
+    "a for, named": ("RET", "for x in q { let p = [x, q[1]]; let r = CALL; return r }; panic(\"\")", True),
+    "a for, by break": ("RET", "var r: RET = NONE; for x in q { let p = [x, q[1]]; r = CALL; break }; r", True),
+    "a while": ("RET", "var i = 0; while i < 2 { let p = [q[i], q[1]]; i += 1; return CALL }; panic(\"\")", True),
+    "a loop in a for": ("RET", "for x in q { let p = [x, q[1]]; loop { if p[0] > 0 { return CALL } } }; panic(\"\")", True),
+    "a match in a for": ("RET", "for x in q { let p = [x, q[1]]; match x { 0 => {}, _ => return CALL } }; panic(\"\")", True),
+    "a ? in a for": ("RET?", "for x in q { let p = [x, q[1]]; let r = Some(CALL)?; return Some(move r) }; None", True),
+    "a closure": ("RET", "let go = |k: u64| { for x in q { let p = [x, k]; if x > 0 { return CALL } }; panic(\"\") }; go(q[1])", True),
+    "a list outside": ("RET", "var out: Vec<RET> = []; for x in q { let p = [x, q[1]]; out.push(CALL); break }; out.pop() else { panic(\"\") }", True),
+    "a provide": ("RET", "let p = [q[0], q[1]]; provide Alloc = Arena.new(4096); CALL", False),
+    "a provide, named": ("RET", "let p = [q[0], q[1]]; let r = { provide Alloc = Heap {}; CALL }; r", False),
+}
 
-def program(way, gives):
+
+def leaving(way, gives, leaves):
+    (function, call), (body, ret, see), (shape, block, _) = {**WAYS, **BY_SERVICES}[way], MADE[gives], LEAVES[leaves]
+    of = lambda text: text.replace("CALL", call).replace("BODY", body).replace("RET", ret).replace("NONE", "[]" if ret != "String" else "\"\".to_string()")
+    needs, provides = (of(", Makes<RET>"), of("provide Makes<RET> = R0 {}; ")) if way in BY_SERVICES and "provide" not in call else ("", "")
+    open_it = " else { panic(\"\") }" if shape == "RET?" else ""
+    return f'''{HEAD}{of(function)}
+@noinline fn shown(q: [u64; 2]) -> {of(shape)} needs Alloc{needs} {{ {of(block)} }}
+fn main() needs Out {{ provide Alloc = Arena.new(4096); {provides}let a = [7u64, 8]; let v = shown(a){open_it}; let o = over(3); let n = {see}; Out.println("{{n + o * 0}}") }}
+'''
+
+
+def program(way, gives, leaves):
+    if leaves:
+        return leaving(way, gives, leaves)
     (function, call), (body, ret, before, see, _) = WAYS[way], GIVES[gives]
     shows = " from q" if ret == "[u64]" else ""
     call = call.replace("BODY", body).replace("RET", ret)
@@ -77,10 +117,16 @@ fn main() needs Out {{ provide Alloc = Arena.new(4096); let a = [7u64, 8]; let v
 '''
 
 
+def is_right_one(way, gives, leaves):
+    if way in BY_SERVICES:
+        return "that ends" not in way
+    return LEAVES[leaves][2] if leaves else GIVES[gives][4] and gives not in MEMORY.get(way, ())
+
+
 def one(case):
-    at, (way, gives) = case
-    file, is_right = KEEP / f"runs_{at}.dream", GIVES[gives][4] and gives not in MEMORY.get(way, ())
-    file.write_text(program(way, gives))
+    at, (way, gives, leaves) = case
+    file, is_right = KEEP / f"runs_{at}.dream", is_right_one(way, gives, leaves)
+    file.write_text(program(way, gives, leaves))
     told = {**os.environ, "NO_COLOR": "1", "DREAM_DIAGNOSTICS": "short", "DREAM_VERIFY": "1"}
     seen = []
     for how in ("-O", "--debug", "--interp"):
@@ -90,19 +136,20 @@ def one(case):
         if refused:
             break
     fine = seen == ["7"] * 3 if is_right else seen[0] in ("E0500", "E0503", "E0504", "E0505")
-    return way, gives, fine, seen, file
+    return (way, gives, leaves), fine, seen, file
 
 
 def main():
     KEEP.mkdir(parents=True, exist_ok=True)
     part, parts = map(int, os.environ.get("PART", "0/1").split("/"))
-    every = [(way, gives) for way in WAYS for gives in GIVES][part::parts]
+    every = [(way, gives, None) for way in WAYS for gives in GIVES] + [(way, gives, leaves) for way in [*WAYS, *BY_SERVICES] for gives in MADE for leaves in LEAVES]
+    every = every[part::parts]
     with ThreadPoolExecutor(int(os.environ.get("JOBS") or os.cpu_count() or 4)) as pool:
         found = list(pool.map(one, enumerate(every)))
-    wrong = [x for x in found if not x[2]]
-    for way, gives, _, seen, file in wrong:
-        print("WRONG", way, "|", gives, "|", seen, file)
-    print(f"{len(found)} programs, {sum(GIVES[x[1]][4] for x in found)} right ones, {len(wrong)} not as they should be")
+    wrong = [x for x in found if not x[1]]
+    for case, _, seen, file in wrong:
+        print("WRONG", " | ".join(filter(None, case)), "|", seen, file)
+    print(f"{len(found)} programs, {sum(is_right_one(*x[0]) for x in found)} right ones, {len(wrong)} not as they should be")
     sys.exit(bool(wrong) or not found)
 
 

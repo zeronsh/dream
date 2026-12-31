@@ -1,0 +1,106 @@
+struct Holds<F> { f: F, n: usize }
+
+enum One<F> { No, Yes(F) }
+
+fn of_a_pair<U, F: move fn() -> U>(move h: (F, usize)) -> U { (h.0)() }
+
+fn of_a_struct<U, F: move fn() -> U>(move h: Holds<F>) -> U { (h.f)() }
+
+fn of_an_enum<U, F: move fn() -> U>(move h: One<F>) -> U {
+    match h {
+        Yes(f) => f()
+        No => panic("none")
+    }
+}
+
+fn of_a_view<U, F: move fn() -> U>(h: view Holds<F>) -> U { (h.f)() }
+
+fn of_a_list<U, F: move fn() -> U>(h: [F]) -> U { h[0]() }
+
+fn of_a_vec<U, F: move fn() -> U>(h: Vec<F>) -> U { h[0]() }
+
+fn of_a_closure<U, G: move fn() -> U, F: move fn() -> G>(move h: Holds<F>) -> U {
+    let g = (h.f)()
+    g()
+}
+
+fn pair(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    of_a_pair((move || [x, x].to_vec(), 1))
+}
+
+fn held(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    of_a_struct(Holds { f: move || [x, x].to_vec(), n: 1 })
+}
+
+fn one(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    of_an_enum(One.Yes(move || [x, x].to_vec()))
+}
+
+fn seen(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let l = Holds { f: move || [x, x].to_vec(), n: 1 }
+    of_a_view(l)
+}
+
+fn listed(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let l = [move || [x, x].to_vec()]
+    of_a_list(l)
+}
+
+fn in_a_vec(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let l: Vec<_> = [move || [x, x].to_vec()]
+    of_a_vec(l)
+}
+
+fn given(x: u64) -> Vec<u64>
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    of_a_closure(Holds { f: move || move || [x, x].to_vec(), n: 1 })
+}
+
+service Makes<U> {
+    fn make() -> U
+}
+
+struct Lists { n: u64 }
+
+impl Makes<Vec<u64>> for Lists {
+    fn make(self) -> Vec<u64>
+        needs Alloc
+    {
+        [self.n, 8].to_vec()
+    }
+}
+
+fn of_a_service<U>() -> U
+    needs Makes<U>
+{
+    Makes<U>.make()
+}
+
+fn made() -> Vec<u64>
+    needs Alloc
+{
+    provide Makes<Vec<u64>> = Lists { n: 7 }
+    of_a_service<Vec<u64>>()
+}
+
+fn main() {}

@@ -2029,7 +2029,7 @@ fn add_parameter(next: &mut Vec<Ty>, t: Ty, generics: &Generics) {
         None => next.push(with_callbacks_in_place(t, generics)),
     }
 }
-fn with_callbacks_in_place(t: Ty, generics: &Generics) -> Ty {
+pub fn with_callbacks_in_place(t: Ty, generics: &Generics) -> Ty {
     let is_callback = |q: &GenericParam| matches!(q.kind, GenericKind::Implicit(b) if matches!(b.kind(), TyKind::Fn(_)));
     if !t.has(flags::PARAM) || !generics.params.iter().any(is_callback) {
         return t;
