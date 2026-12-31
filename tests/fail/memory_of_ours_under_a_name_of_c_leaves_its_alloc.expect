@@ -1,0 +1,22 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/memory_of_ours_under_a_name_of_c_leaves_its_alloc.dream:29:9
+   |
+28 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+29 |         made(3)
+   |         ^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `later` points into memory that no longer exists
+  --> tests/fail/memory_of_ours_under_a_name_of_c_leaves_its_alloc.dream:37:25
+   |
+34 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+35 |         later = made(4)
+   |         --------------- `the block's memory` ends with this block
+36 |     }
+37 |     Out.println("{first(later)}")
+   |                         ^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+2 errors; `dream explain E0503` tells more

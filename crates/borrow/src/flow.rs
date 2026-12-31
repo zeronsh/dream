@@ -271,9 +271,10 @@ impl Builder<'_> {
                 let kept = if inner.explicit != 0 { 1 << DEEP } else { 0 };
                 s = Shape { explicit: kept | 1 << TOP, top: 0, deep: inner.generics(), owned: 0, held: inner.owned | inner.held, viewed: true, lends: false, wraps: inner.wraps };
             }
-            TyKind::Ptr(x) if props::is_of_c(self.p, x) => s.lends = true,
+            TyKind::Ptr(x) if self.p.is_only_known_to_c(x) => s.lends = true,
             TyKind::Ptr(x) => {
                 s = self.shape(cx, x).behind();
+                s.lends |= props::is_of_c(self.p, x);
                 s.explicit |= 1 << TOP | 1 << OWNED;
             }
             TyKind::Array(x, _) => {

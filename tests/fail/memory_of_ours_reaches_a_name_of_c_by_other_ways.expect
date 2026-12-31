@@ -1,0 +1,28 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/memory_of_ours_reaches_a_name_of_c_by_other_ways.dream:36:9
+   |
+35 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+36 |         handed()
+   |         ^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/memory_of_ours_reaches_a_name_of_c_by_other_ways.dream:40:9
+   |
+39 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+40 |         beyond()
+   |         ^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/memory_of_ours_reaches_a_name_of_c_by_other_ways.dream:44:9
+   |
+43 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+44 |         placed()
+   |         ^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+3 errors; `dream explain E0503` tells more

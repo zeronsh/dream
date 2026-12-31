@@ -128,6 +128,7 @@ fn copy_facts(from: &Program, to: &mut Program, defs: impl Iterator<Item = DefId
     }
     to.laws = from.laws.clone();
     to.unlawful = from.unlawful.clone();
+    to.made_here = from.made_here.clone();
     Ok(())
 }
 

@@ -865,7 +865,7 @@ impl Known {
             bodies.extend(diags.into_iter().map(|x| (*d, x)));
             s.bodies[*d] = body.map(OwnBody::from);
         }
-        if !crate::recursion::iterators_in_circles(s).is_empty() {
+        if !crate::recursion::iterators_in_circles(s).is_empty() || crate::made_here::types_of_c_made_here(s) != s.made_here {
             return None;
         }
         Some(Reshaped { changed: list, gone, around, noted: Noted { headers, bodies } })

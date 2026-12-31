@@ -1,0 +1,47 @@
+@trusted
+
+use std.alloc.{Arena, Heap}
+use std.intrinsics.{int_to_ptr, ptr_to_int}
+
+foreign "c" {
+    type Handed
+    type Between
+    type Beyond
+    type Placed
+}
+
+struct Room { at: ptr<usize> }
+struct One { at: ptr<Handed> }
+struct Two { at: ptr<Beyond> }
+struct Three { at: ptr<Placed> }
+
+fn room() -> ptr<usize> needs Alloc { Alloc.alloc(8, 8).cast<usize>() }
+
+fn at(a: usize) -> ptr<Handed> { int_to_ptr<Handed>(a) }
+
+fn handed() -> One needs Alloc { One { at: at(ptr_to_int(room())) } }
+
+fn beyond() -> Two needs Alloc { Two { at: room().cast<Between>().cast<Beyond>() } }
+
+fn placed() -> Three needs Alloc {
+    let c = Alloc.alloc(8, 8).cast<Room>()
+    c.store(Room { at: room() })
+    c.cast<Three>().load()
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let a = {
+        provide Alloc = Arena.new(4096)
+        handed()
+    }
+    let b = {
+        provide Alloc = Arena.new(4096)
+        beyond()
+    }
+    let c = {
+        provide Alloc = Arena.new(4096)
+        placed()
+    }
+    Out.println("{a.at.address() == 0} {b.at.address() == 0} {c.at.address() == 0}")
+}

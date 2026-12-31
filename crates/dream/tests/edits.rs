@@ -3069,6 +3069,27 @@ fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() 
 }
 
 #[test]
+fn memory_that_gets_and_loses_a_type_of_c_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-made-here");
+    let makes = |head: &str, at: &str| format!("@trusted\n\nforeign \"c\" {{\n    pub type Thing\n}}\npub struct Held {{\n    pub at: ptr<Thing>?\n    pub n: usize\n}}\n{head}pub fn made(n: usize) -> (Held, String) needs Alloc {{\n    let p = Alloc.alloc(8, 8).cast<usize>()\n    p.store(n)\n    (Held {{ at: {at}, n }}, \"t{{n}}\")\n}}\n");
+    let uses = "use makes.{Held, made}\npub fn best(n: usize) -> Held needs Alloc {\n    var best = made(1).0\n    for i in 2..n {\n        let h = made(i).0\n        if i == 3 { best = move h }\n    }\n    best\n}\n";
+    let main = "use std.alloc.Arena\nuse uses.best\nfn main() needs Out {\n    provide Alloc = Arena.new(4096)\n    Out.println(\"{best(6).n}\")\n}\n";
+    let by = "use std.intrinsics.ptr_to_int\nuse std.memory.aligned\nfn seen_as<T>(p: ptr<usize>) -> ptr<T>? from p\n    requires aligned<T>(ptr_to_int(p))\n{ Some(p.cast<T>()) }\n";
+    let unused = "pub fn other(n: usize) -> Held needs Alloc { Held { at: Some(Alloc.alloc(8, 8).cast<Thing>()), n } }\n";
+    let states = [("", "None"), ("", "Some(p.cast<Thing>())"), ("", "None"), (by, "None"), (by, "seen_as<Thing>(p)"), (by, "None"), (unused, "None"), ("", "None")];
+    for how in &MODES[..2] {
+        let cache = format!("--cache=store{}", how.len());
+        for (head, at) in states {
+            save(&dir, &vec![("main.dream".into(), main.into()), ("makes.dream".into(), makes(head, at)), ("uses.dream".into(), uses.into())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+            assert!(reused == clean, "{how:?} with {at} and {head}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(clean.code == Some(0), "{how:?} with {at} and {head}\n{}", clean.describe());
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn what_stands_only_with_a_function_comes_and_goes_with_it_as_in_a_clean_build() {
     let dir = fresh("edits-only-with");
     let program = |mark: &str, asks: &str, calls: &str| -> Sources {

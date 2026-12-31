@@ -3377,7 +3377,7 @@ impl<'a> Checker<'a> {
                 if pl.reach == Reach::Shared && pl.lent == Set::EMPTY && pl.root != NOWHERE && is_scalar(content_of(self.ty(list[0]))) {
                     pl.reach = Reach::Owned;
                 }
-                if matches!(self.ty(e).kind(), TyKind::Ptr(x) if props::is_of_c(self.p, x)) {
+                if matches!(self.ty(e).kind(), TyKind::Ptr(x) if self.p.is_only_known_to_c(x)) {
                     return Val::NONE;
                 }
                 let v = self.as_view(&pl, self.ty(list[0]), false);

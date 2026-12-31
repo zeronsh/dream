@@ -8,6 +8,7 @@ mod endless;
 mod headers;
 mod from;
 mod infer;
+mod made_here;
 mod mentions;
 mod moved;
 pub mod owned;
@@ -146,6 +147,7 @@ pub fn check_noting(known: Known, asts: &[Sheet], sm: &SourceMap, opts: Options,
     let (mut cx, headers) = headers(asts, sm, uses, known.0);
     let mut bodies = vec![];
     check_bodies(&mut cx, asts, opts, &mut bodies);
+    cx.p.made_here = made_here::types_of_c_made_here(&cx.p);
     check_numbers(&mut cx, &mut bodies);
     if opts.hashes {
         hash_defs(&mut cx);
@@ -254,7 +256,7 @@ impl Known {
         }
         let mut changed: Vec<DefId> = bodies.iter().map(|r| r.def).collect();
         changed.sort_unstable();
-        Some((changed, found))
+        (made_here::types_of_c_made_here(&s.p) == s.p.made_here).then_some((changed, found))
     }
 }
 
@@ -597,7 +599,7 @@ fn hash_defs(cx: &mut Cx) {
                 }
             }
         }
-        h.u64(this.trusts(d) as u64);
+        h.u64(this.trusts(d) as u64 | (this.p.made_here.contains(&d) as u64) << 1);
         h.finish()
     });
     for (d, h) in cx.p.defs.iter_mut().zip(hashes) {

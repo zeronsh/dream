@@ -1,0 +1,38 @@
+@trusted
+
+use std.alloc.{Arena, Heap}
+use std.intrinsics.ptr_to_int
+use std.memory.{aligned, inside, ready}
+
+foreign "c" {
+    type Thing
+}
+
+struct Held {
+    at: ptr<Thing>
+    invariant aligned<usize>(ptr_to_int(at))
+    invariant ready(at.cast<usize>(), 1) && inside(at.cast<usize>(), 1)
+}
+
+fn made(n: usize) -> Held needs Alloc {
+    let p = Alloc.alloc(8, 8).cast<usize>()
+    p.store(n)
+    Held { at: p.cast<Thing>() }
+}
+
+fn first(h: Held) -> usize { h.at.cast<usize>().load() }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let held = {
+        provide Alloc = Arena.new(4096)
+        made(3)
+    }
+    Out.println("{first(held)}")
+    var later = made(1)
+    if true {
+        provide Alloc = Arena.new(4096)
+        later = made(4)
+    }
+    Out.println("{first(later)}")
+}

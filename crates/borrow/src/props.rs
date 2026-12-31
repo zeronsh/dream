@@ -231,8 +231,8 @@ impl Props {
                 let content = self.of(p, if let TyKind::Slice(item) = x.kind() { item } else { x });
                 V0 | EXCLUSIVE | behind_view(content) | content & GROWS
             }
-            TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
-            TyKind::Ptr(x) => O | V0 | RAW | behind_ptr(self.of(p, x)),
+            TyKind::Ptr(x) if p.is_only_known_to_c(x) => LENDS,
+            TyKind::Ptr(x) => O | V0 | RAW | behind_ptr(self.of(p, x)) | if is_of_c(p, x) { LENDS } else { 0 },
             TyKind::Array(x, _) => LENDS | self.of(p, x),
             TyKind::Adt(d, _) if p.is_address_of_c(d) => 0,
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
@@ -404,7 +404,7 @@ impl Props {
     }
     fn field(&mut self, p: &Program, written: Ty, args: Tys, handle: bool) -> u32 {
         match written.kind() {
-            TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
+            TyKind::Ptr(x) if p.is_only_known_to_c(x) => LENDS,
             TyKind::Ptr(x) => O | LENDS | GROWS | behind_ptr(self.of(p, x.subst(args))),
             TyKind::Adt(d, own) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => O | LENDS | GROWS | behind_ptr(self.of(p, own[0].subst(args))),
             TyKind::Adt(d, own) if handle && p.lang.items.get(&sym::OPTION) == Some(&d) => self.field(p, own[0], args, handle),
@@ -613,7 +613,7 @@ pub fn of_one_thread(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> Option<Ty> {
     }
 }
 pub fn is_of_c(p: &Program, t: Ty) -> bool {
-    p.is_only_known_to_c(t)
+    p.is_named_by_c(t)
 }
 pub fn is_copied_with_its_cells(props: &mut Props, p: &Program, t: Ty) -> bool {
     props.of(p, t) & REFS != 0 && dream_sema::resolve::is_copy(p, t)
