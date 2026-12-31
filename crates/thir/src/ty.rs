@@ -58,6 +58,14 @@ pub enum FnKind {
     Address,
 }
 impl FnKind {
+    pub fn written(self) -> &'static str {
+        match self {
+            FnKind::Many => "",
+            FnKind::Once => "once ",
+            FnKind::Owned => "move ",
+            FnKind::Address => "static ",
+        }
+    }
     pub fn is_borrowed(self) -> bool {
         matches!(self, FnKind::Many | FnKind::Once)
     }
@@ -717,12 +725,7 @@ impl Ty {
             TyKind::Assoc { of, name: n, .. } => format!("{}.{n}", of.display(name)),
             TyKind::Infer(i) => format!("?{i}"),
             TyKind::Fn(ft) => {
-                let pre = match ft.kind {
-                    FnKind::Many => "",
-                    FnKind::Once => "once ",
-                    FnKind::Owned => "move ",
-                    FnKind::Address => "static ",
-                };
+                let pre = ft.kind.written();
                 let letter = |i: u32| (b'a' + (i % 26) as u8) as char;
                 let from = |into: u32| Origin::of(ft.from, into).map_or(String::new(), |set| match (0..32).filter(|i| set >> i & 1 != 0).map(|i| letter(i).to_string()).collect::<Vec<_>>() {
                     one if one.len() == 1 => format!(" from {}", one[0]),

@@ -35,6 +35,6 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 12 |     call(move |x| { Out.println("a"); x })
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64) -> i64` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64) -> i64` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in
 
 6 errors; `dream explain E0220` tells more

@@ -1,10 +1,11 @@
 use crate::check::{Checker, Operand};
+use crate::path::Path;
 use crate::flow::{self, ALLOC, Builder, DEEP, Flows, MAX_PARAMS, PLACES, Sources, TOP, source};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
-use dream_base::{Diag, Span, Symbol, sym};
+use dream_base::{Diag, Span, sym};
 use dream_thir::*;
 use std::cell::Cell;
 
@@ -84,7 +85,7 @@ impl<'a> Checker<'a> {
             if let Some(t) = odd {
                 self.report_link(t, (op.ty, op.expr), &homes, span);
                 self.lead_to_a_text_of_a_service(op, &[given, homes].concat(), known);
-                self.tell_what_any_may_hide(op.ty, known);
+                self.tell_what_any_may_hide(op, known);
                 return false;
             }
         }
@@ -96,7 +97,7 @@ impl<'a> Checker<'a> {
                 if !homes.iter().all(|h| self.outlives_cell(t, *h) || is_given && self.region_of(t) == self.region_of(*h)) {
                     self.report_link(t, (op.ty, op.expr), &homes, span);
                     self.lead_to_a_text_of_a_service(op, &[vec![t], homes].concat(), known);
-                    self.tell_what_any_may_hide(op.ty, known);
+                    self.tell_what_any_may_hide(op, known);
                     return false;
                 }
             }
@@ -120,17 +121,35 @@ impl<'a> Checker<'a> {
         if self.diags.len() == known {
             self.check_expected(op, v, span);
         }
-        self.tell_what_any_may_hide(op.ty, known);
+        self.tell_what_any_may_hide(op, known);
         self.diags.len() == known
     }
-    fn tell_what_any_may_hide(&mut self, t: Ty, known: usize) {
+    fn tell_what_any_may_hide(&mut self, op: &Operand, known: usize) {
         if self.diags.len() == known {
             return;
         }
-        if let Some(name) = self.may_hide_what_is_shared(t) {
-            let d = self.diags.last_mut().unwrap();
-            d.notes.push(format!("`any {name}` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: {name}`; `trait {name}: Owned` says that it holds no views at all"));
-        }
+        let Some((any, trait_)) = self.may_hide_what_is_shared(op.ty) else { return };
+        let p = self.p;
+        let (shown, name) = (p.ty_str(any), p.defs[trait_].name);
+        let methods = p.traits.get(&trait_).map_or(&[][..], |t| &t.methods);
+        let keeps = |mode_fits: fn(Mode) -> bool| methods.iter().filter_map(|m| p.fns.get(&m.1)).any(|s| s.has_self && mode_fits(s.params[0].mode) && Origin::of(&s.from, 0).is_some_and(|from| from != 0));
+        let is_whole_parameter = op.place.is_some_and(|pl| pl.path == Path::default() && pl.root != NOWHERE && self.b.locals[LocalId(pl.root)].kind == LocalKind::Param(Mode::Mut));
+        let is_called_here = methods.iter().any(|m| m.1 == self.callee);
+        let instead = if keeps(|m| m != Mode::Mut) {
+            String::new()
+        } else if is_whole_parameter {
+            format!(" If it hides none, take it as a type parameter `W: {name}` instead of `{shown}`.")
+        } else if is_called_here || keeps(|m| m == Mode::Mut) {
+            format!(" If it hides none, hand it on as a type parameter `W: {name}`.")
+        } else {
+            format!(" If it hides none, call its methods here, or hand it on as a type parameter `W: {name}`.")
+        };
+        let owned = match dream_sema::owned::one_that_borrows(p, trait_) {
+            None if !p.is_std(trait_) => format!("`trait {name}: Owned` says that it holds no views at all"),
+            by => format!("`{shown} + Owned` says that it holds no views at all{}", by.map_or(String::new(), |t| format!(", and refuses `{}`, which borrows", p.ty_str(t)))),
+        };
+        let d = self.diags.last_mut().unwrap();
+        d.notes.push(format!("`{shown}` may hide a cell, such as a `Ref` or a lock, that would keep this.{instead} {owned}"));
     }
     pub fn that_cells_may_keep(&mut self, cells: Set, views: Set) -> Set {
         let views = self.kept_in_cells_of(cells, views);
@@ -368,12 +387,12 @@ impl<'a> Checker<'a> {
         let shown = self.p.ty_str(any);
         d.note(format!("it leads to something that others share; {promise} says that `{shown}` never hides that, so nobody who has one needs to ask where it lives")).note(format!("without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead"))
     }
-    fn may_hide_what_is_shared(&self, t: Ty) -> Option<Symbol> {
+    fn may_hide_what_is_shared(&self, t: Ty) -> Option<(Ty, DefId)> {
         let found = Cell::new(None);
         flow::leads_to_one(self.p, t, &|t| {
             let TyKind::Any(ts) = t.kind() else { return false };
             let shares = !dream_sema::owned::is_owned_in(self.p, &[], t);
-            found.set(dream_sema::any::parts(ts).next().map(|x| self.p.defs[x.0].name).filter(|_| shares));
+            found.set(dream_sema::any::parts(ts).next().map(|x| (t, x.0)).filter(|_| shares));
             found.get().is_some()
         });
         found.get()

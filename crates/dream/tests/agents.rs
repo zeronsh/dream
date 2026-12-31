@@ -888,3 +888,118 @@ fn a_name_of_another_module_is_imported() {
     let text = std::fs::read_to_string(dir.join("main.dream")).unwrap();
     assert!(text.starts_with("// first\nuse ") && ["use std.path.extension\n", "use shapes.side\n", "use std.collections.MinHeap\nuse shapes.area\n"].iter().all(|l| text.contains(l)), "{text}");
 }
+
+struct Advice {
+    of: &'static str,
+    refused: &'static str,
+    words: &'static str,
+    taken: &'static [(&'static str, &'static str)],
+}
+
+const ADVICE: &[Advice] = &[
+    Advice {
+        of: "a lent callback below another Alloc",
+        refused: "use std.alloc.Arena\n\nfn taken(f: fn(move Vec<i64>)) {\n    provide Alloc = Arena.new(4096)\n    f([1, 2])\n}\n\nfn main()\n    needs Alloc\n{\n    taken(|move v| {})\n}\n",
+        words: "take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller",
+        taken: &[("f: fn(move Vec<i64>)", "f: move fn(move Vec<i64>) needs Alloc"), ("taken(|move v|", "taken(move |move v|")],
+    },
+    Advice {
+        of: "a kept callback below another Alloc",
+        refused: "use std.alloc.Arena\n\nstruct Grower { f: move fn(mut Vec<i64>) }\n\nfn grown(g: Grower) -> usize {\n    provide Alloc = Arena.new(4096)\n    var v: Vec<i64> = [1]\n    (g.f)(mut v)\n    v.len\n}\n\nfn main()\n    needs Alloc\n{\n    _ = grown(Grower { f: move |mut v| v.push(1) })\n}\n",
+        words: "write `needs Alloc` in the type of the callback and on each function between",
+        taken: &[("f: move fn(mut Vec<i64>)", "f: move fn(mut Vec<i64>) needs Alloc")],
+    },
+    Advice {
+        of: "a from behind the type of a callback",
+        refused: "fn later(text: str) -> move fn() -> str from text\n    needs Alloc\n{\n    move || text\n}\n\nfn main() {}\n",
+        words: "brackets around it end that: `(move fn() -> str) from text`",
+        taken: &[("move fn() -> str from text", "(move fn() -> str) from text")],
+    },
+    Advice {
+        of: "a type with parameters that lacks a trait",
+        refused: "trait Has { fn has(self) -> bool }\n\nstruct Few<T: Ord, const N: usize> { all: [T; N] }\n\nfn asks<T: Has>(x: T) -> bool { x.has() }\n\nfn main() { _ = asks(Few { all: [1u8, 2] }) }\n",
+        words: "write `impl<T: Ord, const N: usize> Has for Few<T, N>`",
+        taken: &[("fn asks", "impl<T: Ord, const N: usize> Has for Few<T, N> { fn has(self) -> bool { N > 0 } }\n\nfn asks")],
+    },
+    Advice {
+        of: "a type with parameters that is shown",
+        refused: "struct Held<T: Display> { value: T }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Held { value: 1u8 }}\")\n}\n",
+        words: "write `impl<T: Display> Display for Held<T>`, or use the format `{..:?}`",
+        taken: &[("{ value: T }\n", "{ value: T }\n\nimpl<T: Display> Display for Held<T> {\n    fn fmt(self, mut out: Fmt) { self.value.fmt(mut out) }\n}\n")],
+    },
+    Advice {
+        of: "a view that the clone of std would give",
+        refused: "struct Named { shown: str, name: String }\n\nimpl Clone for Named {\n    fn clone(self) -> Named\n        needs Alloc\n    {\n        Named { shown: self.name, name: self.name.clone() }\n    }\n}\n\nfn main() {}\n",
+        words: "the declaration belongs to `std` and cannot say more: store an owned copy (`.to_string()`, `.clone()`) or an index",
+        taken: &[("shown: str", "shown: String"), ("shown: self.name", "shown: self.name.to_string()")],
+    },
+    Advice {
+        of: "a service in a callback that is given back",
+        refused: "fn shows() -> move fn(i64)\n    needs Out\n{\n    move |x| Out.println(\"{x}\")\n}\n\nfn main() {}\n",
+        words: "write `needs Out` behind its type `move fn(i64)` and let its callers hand the service over",
+        taken: &[("move fn(i64)\n    needs Out\n", "move fn(i64) needs Out\n")],
+    },
+    Advice {
+        of: "a service in a callback that is only called",
+        refused: "fn calls(f: move fn(i64)) { f(1) }\n\nfn main()\n    needs Out\n{\n    calls(move |x| Out.println(\"{x}\"))\n}\n",
+        words: "a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in",
+        taken: &[("f: move fn(i64)", "f: fn(i64)"), ("calls(move |x|", "calls(|x|")],
+    },
+    Advice {
+        of: "a list that a kept closure changes",
+        refused: "fn main()\n    needs Alloc\n{\n    let all: Vec<u8> = [1]\n    let f: move fn() -> usize needs Alloc = move || {\n        all.push(2)\n        all.len\n    }\n    _ = f()\n}\n",
+        words: "start with `var all = all.clone()` inside the closure for a fresh copy",
+        taken: &[("        all.push(2)", "        var all = all.clone()\n        all.push(2)")],
+    },
+    Advice {
+        of: "a number that a kept closure changes",
+        refused: "fn main()\n    needs Alloc\n{\n    let n = 1u32\n    let f: move fn() -> u32 = move || {\n        n += 1\n        n\n    }\n    _ = f()\n}\n",
+        words: "start with `var n = n` inside the closure for a fresh copy",
+        taken: &[("        n += 1", "        var n = n\n        n += 1")],
+    },
+    Advice {
+        of: "a parameter any that may hide a cell",
+        refused: LOOKS,
+        words: "If it hides none, take it as a type parameter `W: Looks` instead of `any Looks`",
+        taken: &[("fn hidden(mut ui: Ui, mut by: any Looks)", "fn hidden<W: Looks + Owned>(mut ui: Ui, mut by: W)")],
+    },
+    Advice {
+        of: "a trait that may hide a cell",
+        refused: LOOKS,
+        words: "`trait Looks: Owned` says that it holds no views at all",
+        taken: &[("trait Looks {", "trait Looks: Owned {")],
+    },
+    Advice {
+        of: "a trait with a type that borrows",
+        refused: WORDS,
+        words: "If it hides none, call its methods here, or hand it on as a type parameter `W: Words`",
+        taken: &[("fn total(mut all: Vec<any Words>)", "fn total<W: Words>(mut all: Vec<W>)")],
+    },
+    Advice {
+        of: "a trait with a type that borrows, called here",
+        refused: WORDS,
+        words: "`any Words + Owned` says that it holds no views at all, and refuses `Lens`, which borrows",
+        taken: &[("    _ = total(mut all)", "    for mut w in mut all { _ = w.step() }")],
+    },
+];
+
+const LOOKS: &str = "struct Ui { items: Vec<u32> = [] }\n\nimpl Ui {\n    fn el(mut self, inside: fn(mut Ui)) needs Alloc { inside(mut self) }\n}\n\ntrait Looks { fn look(mut self from ui, mut ui: Ui) needs Alloc }\n\nfn hidden(mut ui: Ui, mut by: any Looks) needs Alloc {\n    ui.el() |mut ui| { by.look(mut ui) }\n}\n\nfn main() {}\n";
+
+const WORDS: &str = "trait Words { fn step(mut self) -> usize needs Alloc }\n\nstruct Lens { texts: [String] }\n\nimpl Words for Lens { fn step(mut self) -> usize needs Alloc { self.texts.len } }\n\nfn total(mut all: Vec<any Words>) -> usize needs Alloc {\n    var sum = 0\n    for mut w in mut all { sum += w.step() }\n    sum\n}\n\nfn main()\n    needs Alloc\n{\n    let texts: Vec<String> = [\"ab\".to_string()]\n    var all: Vec<any Words> = []\n    all.push(Lens { texts })\n    _ = total(mut all)\n}\n";
+
+#[test]
+fn what_is_advised_in_words_is_accepted_as_it_is_written() {
+    for a in ADVICE {
+        let mut text = a.refused.to_owned();
+        let dir = with(&format!("advised_{}", a.of.replace([' ', ','], "_")), &text);
+        let told = stderr(&dream(&dir, &["check", "main.dream"]));
+        assert!(told.contains(a.words), "{}: {told}", a.of);
+        for (from, to) in a.taken {
+            assert_eq!(text.matches(from).count(), 1, "{}: {from}", a.of);
+            text = text.replace(from, to);
+        }
+        std::fs::write(dir.join("main.dream"), &text).unwrap();
+        let out = dream(&dir, &["check", "main.dream"]);
+        assert!(out.status.success(), "{}: {}\n{text}", a.of, stderr(&out));
+    }
+}

@@ -1137,7 +1137,8 @@ impl<'a> Checker<'a> {
         let is_in_vain = self.may_not_say(into, source);
         let name = |i: usize| self.root_text(self.b.params[i].0);
         let copy = self.instead_of_a_view(into, source);
-        if is_in_vain {
+        let is_said = source as u32 != into && self.sig.and_then(|s| Origin::of(&s.from, into)).is_some_and(|from| from >> source & 1 != 0);
+        if is_in_vain || is_said {
             return d.note(copy);
         }
         if self.checks_contract && into == 0 && Flows::contract(self.p, self.def).1 {
@@ -1145,6 +1146,9 @@ impl<'a> Checker<'a> {
         }
         let listed = self.flow.filter(|_| into >= Origin::ERROR || source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
         let clause = self.clause(listed | 1 << source);
+        if self.checks_contract && self.p.is_std(Flows::contract(self.p, self.def).0) {
+            return d.note(format!("the declaration belongs to `std` and cannot say more: {copy}"));
+        }
         if self.checks_contract {
             let of_self = self.sig.filter(|s| into == 0 && s.has_self).map_or("", |s| if s.params[0].mode == Mode::Mut { "mut self " } else { "self " });
             return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{of_self}{}`; otherwise {copy}", clause.trim_start()));
@@ -1440,7 +1444,8 @@ impl<'a> Checker<'a> {
     pub fn report_kept_change(&mut self, l: LocalId, span: Span) {
         let name = self.b.locals[l].name;
         let d = Diag::error("E0517", span, format!("a `move` closure cannot change `{name}`, which it captured"));
-        self.report(d.label(self.b.locals[l].span, "captured from here").note(format!("stored callbacks may be called through read-only values: start with `var {name} = {name}` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`")));
+        let copy = if self.is_copy(self.b.locals[l].ty) { "" } else { ".clone()" };
+        self.report(d.label(self.b.locals[l].span, "captured from here").note(format!("stored callbacks may be called through read-only values: start with `var {name} = {name}{copy}` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`")));
     }
     pub fn report_shared_change(&mut self, l: LocalId, overlap: Callbacks, span: Span) {
         let name = self.b.locals[l].name;
@@ -1597,6 +1602,8 @@ impl<'a> Checker<'a> {
         let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
         self.report(d.note(if how == Meets::Dropped {
             format!("{callee} takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)")
+        } else if how == Meets::Running && self.is_lent_callback(op.ty) {
+            format!("an `Alloc` can only grow or free what it handed out, and {name} works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller")
         } else if how == Meets::Running {
             "an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller".into()
         } else if self.is_of_a_service(foreign) {
@@ -1604,6 +1611,10 @@ impl<'a> Checker<'a> {
         } else {
             format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
         }));
+    }
+    fn is_lent_callback(&self, t: Ty) -> bool {
+        let none = Generics::default();
+        crate::flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|f| matches!(f.kind, FnKind::Many | FnKind::Once))
     }
     fn is_of_a_service(&self, t: u32) -> bool {
         match self.s.tokens.all[t as usize] {

@@ -389,7 +389,7 @@ impl<'a> Fcx<'a> {
             _ if let Some(why) = self.unfit_for_a_buffer(ty, t, args) => d.note(why),
             _ if let Some(why) = self.implemented_otherwise(ty, TraitRef { def: t.def, args }) => d.note(why),
             TyKind::Adt(a, _) if self.cx.p.is_std(t.def) && self.cx.p.is_std(a) => d,
-            TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),
+            TyKind::Adt(a, _) => d.note(format!("write `{}`", crate::print::head_of_impl(&self.cx.p, &shown, a))),
             _ => d,
         };
         self.diags.push(d);

@@ -121,7 +121,7 @@ error[E0240]: `Option<_>` does not implement `Has`
    |
 47 | fn bad20(mut l: Vec<u32>) needs Alloc { put(mut l, None) }
    |                                         ^^^
-   = write `impl Has for Option`
+   = write `impl<T> Has for Option<T>`
 
 error[E0200]: expected `i64`, found `u32`
   --> tests/fail/a_type_settled_by_a_later_argument.dream:48:40

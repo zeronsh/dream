@@ -8,7 +8,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
 ...
 16 |         inside(mut part)
    |         ^^^^^^
-   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+   = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:16:20
@@ -34,7 +34,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
 22 |     var part: Ui<u32> = Ui { items: [1, 2] }
 23 |     inside(mut part)
    |     ^^^^^^
-   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+   = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:33:5
@@ -46,7 +46,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
 ...
 33 |     inside(mut part)
    |     ^^^^^^
-   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+   = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0502]: `pages` points into memory that no longer exists
   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:60:19
@@ -273,7 +273,7 @@ error[E0520]: this puts what `ui` holds in a cell behind a `any Looks`, and both
     |                        ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
     = `ui` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.clone()`, `.to_string()`)
-    = `any Looks` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Looks`; `trait Looks: Owned` says that it holds no views at all
+    = `any Looks` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, take it as a type parameter `W: Looks` instead of `any Looks`. `trait Looks: Owned` says that it holds no views at all
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:256:5
@@ -295,7 +295,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
 ...
 267 |     inside(mut calls)
     |     ^^^^^^
-    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+    = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:274:40
@@ -318,7 +318,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
     |
 298 |     inside(mut ui)
     |     ^^^^^^
-    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+    = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:312:19
@@ -372,7 +372,7 @@ error[E0519]: `inside` and this call would grow or free the same memory with dif
     |
 331 |         inside(mut ui)
     |         ^^^^^^
-    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+    = an `Alloc` can only grow or free what it handed out, and `inside` works with the one of the function it is written in: use one `Alloc` for both, or take it as `move fn(..) needs Alloc`, then it works with the `Alloc` of its caller
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:352:19

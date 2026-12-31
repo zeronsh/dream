@@ -50,6 +50,12 @@ fn generics(p: &Program, g: &Generics) -> String {
         .collect();
     format!("<{}>", ps.join(", "))
 }
+pub fn head_of_impl(p: &Program, trait_: &str, of: DefId) -> String {
+    let g = &p.adts[&of].generics;
+    let names: Vec<&str> = g.params.iter().map(|x| x.name.as_str()).collect();
+    let named = if names.is_empty() { String::new() } else { format!("<{}>", names.join(", ")) };
+    format!("impl{} {trait_} for {}{named}", generics(p, g), p.defs[of].name)
+}
 pub fn trait_ref(p: &Program, t: TraitRef) -> String {
     format!("{}{}", p.defs[t.def].name, args(p, t.args))
 }
@@ -546,12 +552,7 @@ impl Printer<'_> {
             }
             ExprKind::Closure(c) => {
                 let c = &b.closures[c];
-                self.o += match c.kind {
-                    FnKind::Many => "",
-                    FnKind::Once => "once ",
-                    FnKind::Owned => "move ",
-                    FnKind::Address => "static ",
-                };
+                self.o += c.kind.written();
                 let ps: Vec<String> = c.params.iter().map(|p| self.param(p.local)).collect();
                 let _ = write!(self.o, "|{}|", ps.join(", "));
                 if !c.captures.is_empty() {

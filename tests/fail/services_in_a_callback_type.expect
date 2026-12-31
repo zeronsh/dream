@@ -10,20 +10,20 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 24 |     keep(move || Out.println("later"))
    |               ^^^^^^^^^^^^^^^^^^^^^^^
-   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in
 
 error[E0300]: an owned callback cannot capture the service `Out`
   --> tests/fail/services_in_a_callback_type.dream:25:10
    |
 25 |     keep(say)
    |          ^^^
-   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in
 
 error[E0300]: an owned callback cannot capture the service `Out`
   --> tests/fail/services_in_a_callback_type.dream:27:15
    |
 27 |     keep(move f)
    |               ^
-   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in
 
 4 errors; `dream explain E0300` tells more

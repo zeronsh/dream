@@ -222,11 +222,15 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
     d.note(if path.is_empty() { format!("{what}{instead}") } else { format!("{what}, held by {}{instead}", path.join(", in ")) })
 }
 
+pub fn one_that_borrows(p: &Program, trait_: DefId) -> Option<Ty> {
+    let borrows = |t: Ty| Search { p, env: &[], seen: FxHashSet::default(), certain: true }.borrow_in(t).is_some_and(|b| !matches!(b.why, Why::Unknown | Why::TooLarge));
+    p.impls_of_trait.get(&trait_)?.iter().map(|i| p.impls[i].ty).find(|t| borrows(*t))
+}
+
 pub fn refused(p: &Program, def: DefId, generics: &Generics, t: Ty) -> Option<String> {
     let shown = p.ty_str(t);
-    let borrows = |t: Ty| Search { p, env: &[], seen: FxHashSet::default(), certain: true }.borrow_in(t).is_some_and(|b| !matches!(b.why, Why::Unknown | Why::TooLarge));
-    let own = generics.bounds.iter().filter(|b| b.ty == t && !p.is_std(b.trait_.def)).map(|b| b.trait_.def);
-    let kept_out = own.filter_map(|d| Some((d, p.impls_of_trait.get(&d)?))).find_map(|(d, all)| all.iter().map(|i| p.impls[i].ty).find(|t| borrows(*t)).map(|t| (t, d)));
+    let mut own = generics.bounds.iter().filter(|b| b.ty == t && !p.is_std(b.trait_.def)).map(|b| b.trait_.def);
+    let kept_out = own.find_map(|d| Some((one_that_borrows(p, d)?, d)));
     if let Some((by, of)) = kept_out {
         return Some(format!("the bound `Owned` would refuse `{}`, which implements `{}` and borrows", p.ty_str(by), p.defs[of].name));
     }

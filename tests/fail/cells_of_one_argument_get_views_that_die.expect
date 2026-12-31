@@ -28,7 +28,7 @@ error[E0505]: this stores a view from `t` in `x`, which the caller keeps
 57 |     a.run()
    |     ^^^^^^^
    = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Runs`; `trait Runs: Owned` says that it holds no views at all
+   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, hand it on as a type parameter `W: Runs`. `any Runs + Owned` says that it holds no views at all, and refuses `Two`, which borrows
    = try: fn behind_any(x: Ref<Shelf> from t, t: [usize])
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
@@ -97,7 +97,7 @@ error[E0520]: this puts a view into `t` in a cell behind a `any Runs`, and both 
    |     ^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = a cell may hold a view of what was there before it: make the cell too in a function that takes `t` as a parameter
-   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Runs`; `trait Runs: Owned` says that it holds no views at all
+   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, hand it on as a type parameter `W: Runs`. `any Runs + Owned` says that it holds no views at all, and refuses `Two`, which borrows
 
 error[E0520]: this puts a view into `t` in a cell behind a `any Runs`, and both may not live equally long
   --> tests/fail/cells_of_one_argument_get_views_that_die.dream:81:5
@@ -106,7 +106,7 @@ error[E0520]: this puts a view into `t` in a cell behind a `any Runs`, and both 
    |     ^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = a cell may hold a view of what was there before it: make the cell too in a function that takes `t` as a parameter
-   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Runs`; `trait Runs: Owned` says that it holds no views at all
+   = `any Runs` may hide a cell, such as a `Ref` or a lock, that would keep this. If it hides none, call its methods here, or hand it on as a type parameter `W: Runs`. `any Runs + Owned` says that it holds no views at all, and refuses `Two`, which borrows
 
 error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/cells_of_one_argument_get_views_that_die.dream:82:16

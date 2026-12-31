@@ -18,7 +18,7 @@ error[E0254]: there is no parameter `text`
   |
 9 | fn later(text: str) -> move fn() -> usize from text
   |                                                ^^^^
-  = in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`
+  = in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(move fn() -> str) from text`
 
 error[E0254]: a field names no source: `text` is no value here
   --> tests/fail/codes/E0254.dream:19:31

@@ -5,7 +5,7 @@ error[E0517]: a `move` closure cannot change `kept`, which it captured
    |         ---- captured from here
 16 |     move |x| kept.push(x)
    |              ^^^^
-   = stored callbacks may be called through read-only values: start with `var kept = kept` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+   = stored callbacks may be called through read-only values: start with `var kept = kept.clone()` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
 
 error[E0517]: a `move` closure cannot change `kept`, which it captured
   --> tests/fail/callbacks_with_services.dream:23:16
@@ -14,7 +14,7 @@ error[E0517]: a `move` closure cannot change `kept`, which it captured
    |         ---- captured from here
 23 |     move |x| { kept = [x, x] }
    |                ^^^^^^^^^^^^^
-   = stored callbacks may be called through read-only values: start with `var kept = kept` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+   = stored callbacks may be called through read-only values: start with `var kept = kept.clone()` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
 
 error[E0505]: this stores memory of this `provide` block in `app`, which the caller keeps
   --> tests/fail/callbacks_with_services.dream:28:5
@@ -39,7 +39,7 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 39 |     move |x| Out.println("{x}")
    |          ^^^^^^^^^^^^^^^^^^^^^^
-   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64)` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64)` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in
 
 error[E0300]: this needs the service `Out`, which is not available here
   --> tests/fail/callbacks_with_services.dream:43:5

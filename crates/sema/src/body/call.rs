@@ -1688,7 +1688,7 @@ impl<'a> Fcx<'a> {
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if let Some(s) = self.body.closures[id].needs.iter().find(|s| **s != alloc) {
             let s = self.show(*s);
-            let named = format!("it may be called where the service no longer exists: write `needs {s}` behind its type `{}` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in", self.show(to));
+            let named = format!("it may be called where the service no longer exists: write `needs {s}` behind its type `{}` and let its callers hand the service over; a function that only calls it can take it as `fn(..)`, which may use the services of the function it is written in", self.show(to));
             self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{s}`")).note(named));
         }
     }
