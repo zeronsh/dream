@@ -138,7 +138,9 @@ impl Outer {{
 }}
 {functions}fn through<T>(mut x: T) -> mut T {{ x }}
 fn pick(mut a: Row, mut b: Row, c: bool) -> mut Row {{ if c {{ a }} else {{ b }} }}
+@noinline
 fn once(f: fn()) {{ f() }}
+@noinline
 fn with(mut a: Outer, f: fn(mut Outer)) {{ f(mut a) }}
 fn seen<T>(x: T) {{}}
 fn wipe(mut x: {e}) needs Alloc {{ x = el(3) }}
@@ -261,6 +263,9 @@ def run(at, kind, forms, mode):
         half = len(forms) // 2
         return run(f"{at}a", kind, forms[:half], mode) + run(f"{at}b", kind, forms[half:], mode)
     failed = {m[1]: m[2] for m in re.finditer(r"^FAILED ([^\n]+)\n(.*?)(?=^FAILED |\Z|^\d+ passed)", said, re.M | re.S)}
+    for n in [n for n, w in failed.items() if not w.strip()]:
+        alone = subprocess.run([DREAM, "test", "--no-cache", mode, str(path), n], capture_output=True, text=True, timeout=600)
+        failed[n] = "\n".join(l for l in (alone.stdout + alone.stderr).splitlines() if not re.match(r"FAILED |\d+ passed", l))
     checked = subprocess.run([DREAM, "check", "--leaks", "--no-cache", str(path)], capture_output=True, text=True, timeout=600, env=os.environ | {"DREAM_DIAGNOSTICS": "short"})
     lines, at_line, here = path.read_text().splitlines(), {}, ""
     for i, l in enumerate(lines, 1):

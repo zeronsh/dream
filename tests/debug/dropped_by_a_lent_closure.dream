@@ -1,0 +1,85 @@
+@noinline
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "number {i} and more than fits here"
+}
+
+@noinline
+fn once(f: fn()) { f() }
+
+struct S { t: String, l: Vec<String> }
+
+fn fresh(i: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(i), text(i), text(i)]
+}
+
+test "assign" {
+    provide Alloc = Heap {}
+    var a = text(1)
+    once(|| { a = "" })
+    expect a.len == 0
+}
+
+test "assign in vec" {
+    provide Alloc = Heap {}
+    var a = fresh(1)
+    once(|| { a[0] = "" })
+    expect a.len == 3
+}
+
+test "truncate own frame" {
+    provide Alloc = Heap {}
+    var a = fresh(1)
+    once(|| { a.truncate(1) })
+    expect a.len == 1
+}
+
+@noinline
+fn lent(mut a: Vec<String>) { once(|| { a[0] = "" }) }
+
+test "assign lent" {
+    provide Alloc = Heap {}
+    var a = fresh(1)
+    lent(mut a)
+    expect a.len == 3
+}
+
+@noinline
+fn lent_s(mut s: S) { once(|| { s.t = ""; s.l.clear() }) }
+
+test "fields lent" {
+    provide Alloc = Heap {}
+    var s = S { t: text(1), l: fresh(1) }
+    lent_s(mut s)
+    expect s.l.len == 0
+}
+
+@noinline
+fn lent_alloc(mut a: Vec<String>)
+    needs Alloc
+{
+    once(|| { a.truncate(1) })
+}
+
+test "truncate lent with alloc" {
+    provide Alloc = Heap {}
+    var a = fresh(1)
+    lent_alloc(mut a)
+    expect a.len == 1
+}
+
+@noinline
+fn each(n: usize, f: fn(usize)) { for i in 0..n { f(i) } }
+
+@noinline
+fn lent_each(mut a: Vec<Vec<String>>) { each(a.len, |i| a[i].clear()) }
+
+test "each" {
+    provide Alloc = Heap {}
+    var a: Vec<Vec<String>> = [fresh(1), fresh(2)]
+    lent_each(mut a)
+    expect a[0].len == 0
+}

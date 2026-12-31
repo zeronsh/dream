@@ -135,6 +135,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn may_be_lent_an_alloc(&self) -> bool {
         let f = &self.frames[self.fr];
+        if self.is_apart && self.fr == 0 {
+            return false;
+        }
         let own = self.cx.generic_count(f.def).min(f.args.len());
         !f.is_lent && self.cx.lets_go(f.def, intern_tys(&f.args[..own]))
     }
@@ -542,20 +545,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let noticed = self.cx.noticed(f.def);
         self.tell_what_a_closure_shows(e, id, is_boxed, noticed.closures_that_stay.iter().find(|x| x.0 == id).unwrap().1);
         true
-    }
-    pub fn tell_what_it_shows_to_a_test(&mut self, name: LocalId, id: ClosureId) {
-        let f = &self.frames[self.fr];
-        let ends_with_the_heap = f.info.lasting.contains(name.0 as usize);
-        if !ends_with_the_heap || self.cx.p.defs[f.def].kind != DefKind::Test || !self.tells_leaks() || self.cx.shape(f.def, id.0).stays {
-            return;
-        }
-        let b = self.body();
-        let Some(l) = self.cx.noticed(f.def).closures_that_show.iter().find(|x| x.0 == id).map(|x| x.1) else { return };
-        if self.cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing
-            && let Some(e) = b.exprs.iter().position(|x| matches!(x.kind, ExprKind::Closure(c) if c == id))
-        {
-            self.tell_what_a_closure_shows(ExprId(e as u32), id, false, l);
-        }
     }
     fn tell_what_a_closure_shows(&mut self, e: ExprId, id: ClosureId, is_boxed: bool, l: LocalId) {
         let takes_back = match self.current_alloc() {

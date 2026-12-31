@@ -1,6 +1,7 @@
 a function that gives it | a closure over a view | here | TaskIo
 a function that gives it | a closure over a view | in a block | TaskIo
 a function that gives it | a closure over a view | in a branch | TaskIo
+a function that gives it | a closure over a view | in a task | TaskIo
 a function that gives it | a closure over a view | in a turn | TaskIo
 a function that gives it | a closure over a view | in each turn | TaskIo
 a function that gives it | a closure over a view | made before the turns | TaskIo
@@ -29,6 +30,7 @@ a function that gives it | a view from outside in a pair | made before the turns
 a function that gives it | a view from outside | here | TaskIo
 a function that gives it | a view from outside | in a block | TaskIo
 a function that gives it | a view from outside | in a branch | TaskIo
+a function that gives it | a view from outside | in a heap | TaskIo
 a function that gives it | a view from outside | in a task | TaskIo
 a function that gives it | a view from outside | in a turn | TaskIo
 a function that gives it | a view from outside | in each turn | TaskIo
@@ -37,63 +39,10 @@ a function that gives it | a view in a struct | in an arena and used there | Tas
 a function that gives it | a view in an option | in an arena and used there | TaskIo
 a function that gives it | a view of a list | in an arena and used there | TaskIo
 a function that gives it | a view of a text | in an arena and used there | TaskIo
-a move fn of another | a closure over a view | here | TaskIo
-a move fn of another | a closure over a view | in a block | TaskIo
-a move fn of another | a closure over a view | in a branch | TaskIo
-a move fn of another | a closure over a view | in a task | TaskIo
-a move fn of another | a closure over a view | in a turn | TaskIo
-a move fn of another | a closure over a view | in each turn | TaskIo
-a move fn of another | a closure over a view | made before the arena | TaskIo
-a move fn of another | a closure over a view | made before the turns | TaskIo
-a move fn of another | a view from outside in a pair | here | TaskIo
-a move fn of another | a view from outside in a pair | in a block | TaskIo
-a move fn of another | a view from outside in a pair | in a branch | TaskIo
-a move fn of another | a view from outside in a pair | in a task | TaskIo
-a move fn of another | a view from outside in a pair | in a turn | TaskIo
-a move fn of another | a view from outside in a pair | in each turn | TaskIo
-a move fn of another | a view from outside in a pair | made before the arena | TaskIo
-a move fn of another | a view from outside in a pair | made before the turns | TaskIo
-a move fn of another | a view from outside | here | TaskIo
-a move fn of another | a view from outside | in a block | TaskIo
-a move fn of another | a view from outside | in a branch | TaskIo
-a move fn of another | a view from outside | in a task | TaskIo
-a move fn of another | a view from outside | in a turn | TaskIo
-a move fn of another | a view from outside | in each turn | TaskIo
-a move fn of another | a view from outside | made before the arena | TaskIo
-a move fn of another | a view from outside | made before the turns | TaskIo
-a type parameter | a copy | here | TaskIo
-a type parameter | a copy | in a block | TaskIo
-a type parameter | a copy | in a branch | TaskIo
-a type parameter | a copy | in a task | TaskIo
-a type parameter | a copy | in a turn | TaskIo
-a type parameter | a number | in a task with an arena | TaskIo
-a type parameter | a number | in an arena and used there | TaskIo
-a type parameter | a number | in an arena | TaskIo
-a type parameter | a number | made before the arena | TaskIo
 in a pair | a view in a struct | in an arena and used there | TaskIo
 in a pair | a view in an option | in an arena and used there | TaskIo
 in a pair | a view of a list | in an arena and used there | TaskIo
 in a pair | a view of a text | in an arena and used there | TaskIo
-lent as fn | a view and an owner | in a task | TaskIo
-lent as fn | a view in a list | in a task | TaskIo
-lent as fn | a view in a struct | in a task with an arena | TaskIo
-lent as fn | a view in a struct | in a task | TaskIo
-lent as fn | a view in an option | in a task with an arena | TaskIo
-lent as fn | a view in an option | in a task | TaskIo
-lent as fn | a view of a list | in a task with an arena | TaskIo
-lent as fn | a view of a list | in a task | TaskIo
-lent as fn | a view of a text | in a task with an arena | TaskIo
-lent as fn | a view of a text | in a task | TaskIo
-once | a view and an owner | in a task | TaskIo
-once | a view in a list | in a task | TaskIo
-once | a view in a struct | in a task with an arena | TaskIo
-once | a view in a struct | in a task | TaskIo
-once | a view in an option | in a task with an arena | TaskIo
-once | a view in an option | in a task | TaskIo
-once | a view of a list | in a task with an arena | TaskIo
-once | a view of a list | in a task | TaskIo
-once | a view of a text | in a task with an arena | TaskIo
-once | a view of a text | in a task | TaskIo
 taken as fn | a copy | in an arena and used there | TaskIo
 taken as move fn | a copy | in an arena and used there | TaskIo
 taken as move fn | a view and an owner | in an arena and used there | TaskIo
