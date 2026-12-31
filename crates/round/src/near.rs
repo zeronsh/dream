@@ -37,6 +37,7 @@ const NOT_IN_RECORDS: [&str; 4] = ["testing/", "judge/", "trails.rs", "report.rs
 const RENEW: &str = "`DREAM_RENEW_PROOFS=1 cargo test --profile fastrel -p dream --test proofs the_records_of_std`, a build and `DREAM=target/fastrel/dream python3 crates/dreamfuzz/refreshed.py` write them anew";
 const RANDOM_PROGRAMS: &str = "random programs of `dreamfuzz` (crates/opt was changed: after the push, build it and let `dreamfuzz run valid 4000 SEED` run with a SEED that nobody had)";
 const COUNTED: &str = "dream.budget";
+const MAY_COUNT: &str = "`sudo -n --preserve-env setpriv --reuid $(id -u) --regid $(id -g) --init-groups --inh-caps=+perfmon --ambient-caps=+perfmon env PATH=\"$PATH\" HOME=\"$HOME\" cargo round near` may";
 
 const PROOFS: [&str; 4] = ["proofs::proven_random_programs", "proofs::proven_loop_kernels", "proofs::proven_edge_cases", "proofs::proven_native_programs"];
 const CLOSED: [&str; 7] = ["std/alloc", "std/gone", "std/rt", "std/sys", "std/thread", "std/watch", "crates/lower/"];
@@ -47,6 +48,9 @@ const WHO_GIVES_BACK: [&str; 6] = ["std/alloc", "std/task", "crates/borrow/", "c
 const WHO_HANDS_ON: [&str; 3] = ["crates/borrow/", "crates/sema/", "crates/thir/"];
 
 const WHO_WRITES_CODE: [&str; 3] = ["crates/codegen/", "crates/fast/", "crates/follow/"];
+
+const WHO_KEEPS: [&str; 17] = ["crates/prove/", "crates/base/src/kept", "crates/dream/src/outline", "crates/dream/src/process/", "crates/dream/src/proofs", "crates/dream/src/rebuild", "crates/dream/src/spared", "crates/dream/src/state", "crates/lower/src/behind", "crates/lower/src/crossing", "crates/lower/src/cx", "crates/lower/src/notes", "crates/sema/src/lib.rs", "crates/sema/src/made_here", "crates/sema/src/mentions", "crates/sema/src/reshape", "crates/sema/src/signatures"];
+const OWED: [&str; 2] = [COUNTED, "prove.lib"];
 
 const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: WithNamedClosures("tests/run/", &WHO_HANDS_ON), work: 25.0 },
@@ -59,6 +63,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.packages", tests: &[], of: Below(&["crates/sema/"]), work: 110.0 },
     Check { program: "dream.edits", tests: &["programs_with_shaders_are_rebuilt_as_clean_ones", "a_macro_may_name_a_variable_like_a_function_of_its_module"], of: Below(&["std/shader", "crates/ast/", "crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/gpu/", "crates/lower/", "crates/parse/", "crates/sema/", "crates/thir/"]), work: 6.0 },
     Check { program: "dream.edits", tests: &["edits_that_once_differed_equal_clean_builds", "builds_after_edits_of_closures_and_iterators_equal_clean_builds"], of: Below(&["crates/base/", "crates/borrow/", "crates/dream/src/", "crates/expand/", "crates/lower/", "crates/sema/", "crates/thir/"]), work: 35.0 },
+    Check { program: "prove.lib", tests: &[], of: Below(&WHO_KEEPS), work: 200.0 },
     Check { program: "dream.programs", tests: &["std_modules"], of: All(HEAPS, &WHO_GIVES_BACK), work: 96.0 },
     Check { program: "dream.small", tests: &["programs_stay_within_their_sizes", "what_is_known_while_compiling_is_left_out_with_small_too"], of: Compiler, work: 12.0 },
     Check { program: "dream.small", tests: &["pages_stay_within_their_sizes"], of: Below(&["crates/", "packages/", "std/", "bench/frames/"]), work: 4.0 },
@@ -205,6 +210,15 @@ fn chosen(reach: &Reach) -> Vec<(&'static Check, BTreeSet<String>)> {
     CHECKS.iter().filter_map(|c| Some((c, concerns(c, reach)?))).collect()
 }
 
+fn is_owed(check: &Check, reach: &Reach) -> bool {
+    check.tests.is_empty() && OWED.contains(&check.program) && reach.changed.iter().any(|f| WHO_KEEPS.iter().any(|d| f.starts_with(d)))
+}
+
+pub fn not_counted(reach: &Reach, counts: bool) -> Option<String> {
+    let is_one = !counts && chosen(reach).iter().any(|c| c.0.program == COUNTED && is_owed(c.0, reach));
+    is_one.then(|| format!("RED {COUNTED}: what builds keep, or how it is proven, was changed, and this process may not count instructions; {MAY_COUNT}"))
+}
+
 fn tests_in(folder: &Path) -> impl Iterator<Item = String> {
     let of = |path: std::path::PathBuf| (path.extension().is_some_and(|e| e == "rs") || path.join("main.rs").is_file()).then(|| path.file_stem().map(|n| n.to_string_lossy().into_owned())).flatten();
     std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(move |f| of(f.path()))
@@ -275,14 +289,14 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         };
         let name = name_of(check);
         if check.program == COUNTED && !counts {
-            left_out.push(format!("{} (NOT MEASURED: this process may not count instructions; `sudo -n --preserve-env setpriv --reuid $(id -u) --regid $(id -g) --init-groups --inh-caps=+perfmon --ambient-caps=+perfmon env PATH=\"$PATH\" HOME=\"$HOME\" cargo round near` may)", name));
+            left_out.push(format!("{} (NOT MEASURED: this process may not count instructions; {MAY_COUNT})", name));
             continue;
         }
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
         let work = if about.is_empty() || matches!(check.of, Files(_) | All(..) | WithNamedClosures(..)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
-        all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, work });
+        all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, is_owed: is_owed(check, reach), work });
     }
     let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
     let near: Vec<(usize, &Program)> = programs.iter().filter(|p| !whole.contains(&*p.name)).map(|p| (reach.distance(p), p)).filter(|(d, p)| *d == 0 || *d <= NEAR && p.krate != "dream").collect();
@@ -449,6 +463,19 @@ mod tests {
             }
             assert!(first.iter().any(|c| c.program == "dream.foreign" && c.tests.is_empty()), "{file}");
         }
+    }
+
+    #[test]
+    fn a_change_of_what_builds_keep_or_of_who_proves_runs_every_proof_and_every_budget_whatever_time_is_left() {
+        for file in ["crates/prove/src/trails.rs", "crates/dream/src/rebuild.rs", "crates/sema/src/reshape.rs", "crates/base/src/kept.rs"] {
+            let reach = after(&[file]);
+            let owed: BTreeSet<&str> = chosen(&reach).into_iter().filter(|c| is_owed(c.0, &reach)).map(|c| c.0.program).collect();
+            assert!(owed.iter().eq(&OWED), "{file}: {owed:?}");
+            assert!(not_counted(&reach, false).is_some_and(|r| r.starts_with("RED dream.budget")) && not_counted(&reach, true).is_none(), "{file}");
+        }
+        let reach = after(&["crates/opt/src/lib.rs"]);
+        assert!(not_counted(&reach, false).is_none() && !chosen(&reach).iter().any(|c| is_owed(c.0, &reach)));
+        assert!(WHO_KEEPS.iter().all(|w| Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(w).exists() || Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(format!("{w}.rs")).exists()));
     }
 
     #[test]

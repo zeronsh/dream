@@ -34,6 +34,7 @@ pub struct Part {
     pub is_whole: bool,
     pub is_ignored: bool,
     pub is_alone: bool,
+    pub is_owed: bool,
     pub work: f64,
 }
 
@@ -170,7 +171,7 @@ pub fn cut(program: &Program, tests: Vec<String>, times: &Times) -> Vec<Part> {
     pieces.into_iter().filter(|p| !p.1.is_empty()).map(|(time, tests)| {
         let name = if count == 1 { program.name.clone() } else { format!("{}/{}", program.name, tests[0]) };
         let work = times.parts.get(&name).map_or(whole * time / all, |t| t.worked);
-        Part { name, program: program.clone(), tests, about: vec![], is_whole: count == 1, is_ignored: false, is_alone, work }
+        Part { name, program: program.clone(), tests, about: vec![], is_whole: count == 1, is_ignored: false, is_alone, is_owed: false, work }
     }).collect()
 }
 

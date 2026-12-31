@@ -189,6 +189,10 @@ fn round(w: Wanted) -> Result<bool, String> {
         Some(reach) if w.is_near => near::parts(reach, &programs, &times, instructions::are_counted(), &mut left_out),
         _ => parts::parts(&programs, &times),
     };
+    if let Some(told) = reach.as_ref().filter(|_| w.is_near).and_then(|r| near::not_counted(r, instructions::are_counted())) {
+        println!("{told}");
+        red.push(told);
+    }
     let count = all.len();
     let names_of = |parts: &[Part]| parts.iter().flat_map(|p| p.tests.iter().map(|t| (p.program.name.clone(), t.clone()))).collect::<Vec<_>>();
     let mut here = names_of(&all);
@@ -249,7 +253,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     }
     let for_time = |d: &Done| d.ignored.iter().filter(|i| i.1.contains(elsewhere::NEEDS_TIME)).map(|i| i.0.clone()).collect::<Vec<_>>();
     for (program, tests) in done.iter().map(|d| (d.part.program.clone(), for_time(d))).filter(|(_, t)| w.has_time && !t.is_empty()).collect::<Vec<_>>() {
-        let part = Part { name: format!("{}/{}", program.name, tests[0]), program, tests, about: vec![], is_whole: false, is_ignored: true, is_alone: true, work: 0.0 };
+        let part = Part { name: format!("{}/{}", program.name, tests[0]), program, tests, about: vec![], is_whole: false, is_ignored: true, is_alone: true, is_owed: false, work: 0.0 };
         let ended = run.alone(&part, None, every.clone(), "")?;
         println!("{}", told(&ended));
         done.push(ended);
