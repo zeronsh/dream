@@ -18,6 +18,11 @@ fn marked(n: u64, len: u32) -> u64 {
     n << len | (1 << (len - 1)) - 1
 }
 
+#[inline]
+fn unzigzag(n: u32) -> i32 {
+    (n >> 1) as i32 ^ -((n & 1) as i32)
+}
+
 #[derive(Default)]
 pub struct Writer {
     pub out: Vec<u8>,
@@ -156,6 +161,10 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn large(&mut self) -> u64 {
         let marked = self.eight_from(self.at);
+        if marked & 1 == 0 {
+            self.at += 1;
+            return marked >> 1 & 0x7f;
+        }
         let len = marked.trailing_ones() + 1;
         if len > 8 {
             self.at += 9;
@@ -168,18 +177,25 @@ impl<'a> Reader<'a> {
     fn eight_from(&self, at: usize) -> u64 {
         u64::from_le_bytes(*self.from[at..].first_chunk().expect("what is packed ends with room for a number"))
     }
+    #[inline]
     pub fn len(&mut self) -> usize {
         self.large() as usize
     }
     #[inline]
     pub fn signed(&mut self) -> i32 {
-        let n = self.small();
-        (n >> 1) as i32 ^ -((n & 1) as i32)
+        unzigzag(self.small())
     }
     #[inline]
     pub fn span(&mut self, last: &mut Span) -> Span {
-        let lo = last.lo.wrapping_add(self.signed() as u32);
-        *last = Span { lo, hi: lo.wrapping_add(self.signed() as u32) };
+        let both = self.eight_from(self.at) as u32;
+        let (from, to) = if both & 0x0101 == 0 {
+            self.at += 2;
+            (unzigzag(both >> 1 & 0x7f), unzigzag(both >> 9 & 0x7f))
+        } else {
+            (self.signed(), self.signed())
+        };
+        let lo = last.lo.wrapping_add(from as u32);
+        *last = Span { lo, hi: lo.wrapping_add(to as u32) };
         *last
     }
 }

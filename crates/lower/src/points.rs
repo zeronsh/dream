@@ -47,6 +47,7 @@ impl Points {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    #[inline]
     fn point(&self, at: u32, event: Event) -> Option<u32> {
         self.cx.opts.points?.of.get(&(self.frames[self.fr].def, at, event)).copied()
     }
@@ -54,7 +55,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let g = self.cx.global(Global { name: "std.rt.points".into(), zeroed: 8, align_log2: 3, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))
     }
+    #[inline]
     pub fn reach(&mut self, at: u32, event: Event) {
+        if self.cx.opts.points.is_some() {
+            self.reach_point(at, event);
+        }
+    }
+    fn reach_point(&mut self, at: u32, event: Event) {
         let Some(n) = self.point(at, event).filter(|_| !self.b.dead()) else { return };
         let points = self.cx.opts.points.unwrap();
         points.list[n as usize].in_code.store(true, Ordering::Relaxed);

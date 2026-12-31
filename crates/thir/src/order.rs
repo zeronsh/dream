@@ -84,7 +84,13 @@ fn turn(mode: Mode) -> Turn {
     if mode == Mode::Mut { Turn::Place } else { Turn::Value }
 }
 
+#[inline]
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
+    if !b.exprs[e].kind.has_no_parts() {
+        children_of(b, e, f);
+    }
+}
+fn children_of(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     let opt = |x: ExprId, f: &mut dyn FnMut(ExprId)| {
         if x.is_some() {
             f(x)

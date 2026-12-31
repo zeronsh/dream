@@ -40,6 +40,11 @@ thread_local!(static HEAPS: UnsafeCell<Heaps> = const {
     UnsafeCell::new(Heaps { now: Heap::empty(Zone::System), others: [Heap::empty(Zone::System), Heap::empty(Zone::Library), Heap::empty(Zone::Kept), Heap::empty(Zone::Scratch), Heap::empty(Zone::Making), Heap::empty(Zone::Aside)], held_in: None })
 });
 
+#[inline(always)]
+fn heaps() -> *mut Heaps {
+    HEAPS.with(UnsafeCell::get)
+}
+
 pub(crate) fn enter_zone(zone: Zone) {
     HEAPS.with(|h| unsafe {
         let h = &mut *h.get();
@@ -231,8 +236,8 @@ unsafe impl GlobalAlloc for ThreadHeap {
         if !small(l) {
             return unsafe { alloc_large(zone_of_thread(), l) };
         }
-        HEAPS.with(|h| unsafe {
-            let all = h.get();
+        let all = heaps();
+        unsafe {
             let h = &mut (*all).now;
             let c = class(l.size());
             let p = h.free[c];
@@ -248,7 +253,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
             h.at = p.add(size);
             h.left -= size;
             p
-        })
+        }
     }
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -261,8 +266,8 @@ unsafe impl GlobalAlloc for ThreadHeap {
             }
             return;
         }
-        HEAPS.with(|h| unsafe {
-            let all = h.get();
+        let all = heaps();
+        unsafe {
             let h = &mut (*all).now;
             let c = class(l.size());
             if Zone::of(p) != h.zone {
@@ -270,7 +275,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
             }
             *(p as *mut *mut u8) = h.free[c];
             h.free[c] = p;
-        })
+        }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         if !small(l) {

@@ -576,6 +576,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         found.retain(|l| self.shows_a_rest(*l) || self.dies(*l));
         found
     }
+    #[inline]
     pub fn loose_whole(&self, e: ExprId) -> Option<Until> {
         let info = &self.frames[self.fr].info;
         info.loose_whole.get(&e).or_else(|| info.loose.get(&e)).copied()
@@ -714,6 +715,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.made_in_branches.iter().any(|x| x.frame == self.fr && x.e == e && x.changes)
     }
+    #[inline]
     #[inline]
     pub fn keep_for_the_branch(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
         if self.made_in_branches.is_empty() { None } else { self.keep_in_its_place(e, r, l, goes_elsewhere) }

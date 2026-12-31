@@ -622,6 +622,9 @@ impl<'a> Cx<'a> {
         if of_texts && !matches!(x.kind, ExprKind::Coerce(Coercion::Closure, _)) {
             out.does = matches!(at.ty(x.ty).erase_views().kind(), TyKind::Fn(f) if f.needs.iter().any(|n| !self.is_alloc(*n)));
         }
+        if x.kind.has_no_parts() && !matches!(x.kind, ExprKind::FnItem(..)) {
+            return;
+        }
         let call = |c: Callee, at: &mut dyn Instance, out: &mut Paths| match c {
             Callee::Fn { def, .. } => {
                 out.does |= out.asked == Asked::Leaves && def == self.lang.vec_leak;

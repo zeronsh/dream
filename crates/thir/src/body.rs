@@ -241,6 +241,13 @@ pub enum ExprKind {
     Quant { forall: bool, var: LocalId, lo: ExprId, hi: ExprId, body: ExprId },
     Old(ExprId),
 }
+impl ExprKind {
+    #[inline]
+    pub fn has_no_parts(&self) -> bool {
+        use ExprKind::*;
+        matches!(self, Error | Int(_) | Float(_) | Bool(_) | Char(_) | Str(_) | Bytes(_) | Wide(_) | Local(_) | Const(..) | ConstParam(_) | FnItem(..))
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorMap {
     Same,

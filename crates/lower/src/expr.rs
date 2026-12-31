@@ -116,26 +116,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(kept) = self.keep_for_the_branch(e, &r, l, dst.is_some()) {
             return kept;
         }
-        if dst.is_none() && let Some(until) = self.loose_whole(e) && self.lasts_less(until) && self.is_ours(e, l) {
-            let place = if l.ssa { Place::Val(self.read(r, l)) } else { self.settle(r, l) };
-            self.loosen(until, Action::Dispose(Bind { place, lay: l }));
-            return place;
-        }
-        if (dst.is_none() || matches!(l.ty.kind(), TyKind::Str)) && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
-            self.note_owned_text(e);
-            self.tell_kept_from_outside(e, l.ty);
-            if self.tells_all() && self.cx.owns(l.ty) == crate::turns::Owns::Nested {
-                self.tell_kept(self.body().exprs[e].span, "what lies in this value", l.ty);
+        if let Some(until) = self.loose_whole(e) {
+            if dst.is_none() && self.lasts_less(until) && self.is_ours(e, l) {
+                let place = if l.ssa { Place::Val(self.read(r, l)) } else { self.settle(r, l) };
+                self.loosen(until, Action::Dispose(Bind { place, lay: l }));
+                return place;
             }
-            let place = Place::Val(self.read(r, l));
-            self.loosen(until, Action::GiveBack(Bind { place, lay: l }));
-            return dst.map_or(place, |d| {
-                self.put(d, place, l);
-                Place::Mem(d)
-            });
-        }
-        if self.tells_all() && dst.is_none() && self.loose_whole(e).is_some_and(|until| self.lasts_less(until)) && !self.frames[self.fr].info.lent.contains(e.0 as usize) {
-            self.tell_what_is_kept(e, l);
+            if (dst.is_none() || matches!(l.ty.kind(), TyKind::Str)) && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
+                self.note_owned_text(e);
+                self.tell_kept_from_outside(e, l.ty);
+                if self.tells_all() && self.cx.owns(l.ty) == crate::turns::Owns::Nested {
+                    self.tell_kept(self.body().exprs[e].span, "what lies in this value", l.ty);
+                }
+                let place = Place::Val(self.read(r, l));
+                self.loosen(until, Action::GiveBack(Bind { place, lay: l }));
+                return dst.map_or(place, |d| {
+                    self.put(d, place, l);
+                    Place::Mem(d)
+                });
+            }
+            if self.tells_all() && dst.is_none() && self.lasts_less(until) && !self.frames[self.fr].info.lent.contains(e.0 as usize) {
+                self.tell_what_is_kept(e, l);
+            }
         }
         self.tell_kept_temporary(e, l);
         match dst {
