@@ -815,7 +815,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.note_taken(l, e);
                 self.keep_taken(e);
                 let b = self.bind_of(l);
-                self.watch_a_view(l, b.place, b.lay);
+                if self.replaced_as_a_whole != Some((self.fr, e)) {
+                    self.watch_a_view(l, b.place, b.lay);
+                }
                 self.fit(b.place, b.lay, want)
             }
             ExprKind::Field(x, i) => {
@@ -1895,6 +1897,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn assign(&mut self, e: ExprId, place: ExprId, value: ExprId) {
+        let is_a_name = matches!(self.kind(place), ExprKind::Local(l) if !matches!(self.body().locals[l].kind, LocalKind::Borrow | LocalKind::MutBorrow));
+        let is_whole = is_a_name && matches!(self.type_of(place).kind(), TyKind::Str | TyKind::Slice(_));
+        let before = std::mem::replace(&mut self.replaced_as_a_whole, is_whole.then_some((self.fr, place)));
+        self.assign_value(e, place, value);
+        self.replaced_as_a_whole = before;
+    }
+    fn assign_value(&mut self, e: ExprId, place: ExprId, value: ExprId) {
         let body = self.body();
         let (l, loose) = (self.lay_of(place), self.loose.len());
         if l.ssa {

@@ -1,0 +1,23 @@
+@trusted
+use std.alloc.Heap
+use std.intrinsics.addr_of_mut
+use std.memory.{alone, ready}
+fn all(p: ptr<Vec<i64>>) -> [i64]
+    requires ready(p, 1)
+{
+    p.peek()[..]
+}
+fn go(p: ptr<Vec<i64>>) needs Alloc, Out
+    requires ready(p, 1) && alone(p, 1)
+{
+    var s = all(p)
+    Out.println("{s[0]}")
+    p.place().reserve(1000)
+    s = all(p)
+    Out.println("{s.len()}")
+}
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var v: Vec<i64> = [1, 2]
+    go(addr_of_mut(mut v))
+}
