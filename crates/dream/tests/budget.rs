@@ -977,6 +977,62 @@ fn what_grows_takes_no_more_memory_than_it_holds() {
 }
 
 #[cfg(target_os = "linux")]
+const GAMES: [(&str, &str, usize); 14] = [
+    ("dreamfuzz/games/saves", "seed=1 alloc=0", 140_000),
+    ("dreamfuzz/games/saves", "seed=2 alloc=0", 168_000),
+    ("dreamfuzz/games/saves", "seed=1 alloc=1", 128_100),
+    ("dreamfuzz/games/saves", "seed=2 alloc=1", 161_500),
+    ("dreamfuzz/games/saves", "seed=1 alloc=2", 383_000),
+    ("dreamfuzz/games/replay", "seed=1", 20_500),
+    ("dreamfuzz/games/replay", "seed=2", 16_500),
+    ("dreamfuzz/games/pictures", "seed=1", 133_000),
+    ("dreamfuzz/games/pictures", "seed=3", 114_500),
+    ("dreamfuzz/games/world", "seed=1", 145_000),
+    ("dreamfuzz/games/world", "seed=2", 205_000),
+    ("dreamfuzz/games/world", "seed=3", 171_000),
+    ("../bench/programs/loot", "", 7_150),
+    ("../bench/programs/savegame", "", 2_900),
+];
+
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_like_games_take_no_more_memory_than_they_did() {
+    const RUNS: usize = 5;
+    const MOST_KILOBYTES: usize = 4;
+    let directory = compiler().place().join("games");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut names: Vec<&str> = GAMES.iter().map(|g| g.0).collect();
+    names.dedup();
+    let place = |name: &str| directory.join(Path::new(name).file_name().unwrap());
+    par_map(names.len(), 1, |i| {
+        let name = names[i];
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--no-cache", "-o"]).arg(place(name)).arg(crates.join(name).with_extension("dream")).output().unwrap();
+        assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+    });
+    let gives_large_ones_unasked = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").is_ok_and(|how| how.contains("[always]"));
+    let (mut table, mut is_over) = (format!("{:<43} {:>8} {:>8}\n", "KB at the most", "taken", "allowed"), false);
+    for (name, how, allowed) in GAMES {
+        let run = |_| {
+            let mut program = Command::new(place(name));
+            program.args(how.split_whitespace()).stdout(Stdio::null());
+            if gives_large_ones_unasked {
+                without_huge_pages(&mut program);
+            }
+            let (status, usage) = usage_of(&program.spawn().unwrap());
+            assert!(status == 0, "{name} {how} ends with status {status}");
+            usage[MOST_KILOBYTES] as usize
+        };
+        let taken = (0..RUNS).map(run).min().unwrap();
+        writeln!(table, "{:<43} {taken:>8} {allowed:>8}", format!("{name} {how}")).unwrap();
+        is_over |= taken > allowed;
+    }
+    println!("{table}");
+    assert!(!is_over, "programs like games, each at its largest: the least of {RUNS} runs. 0.3.12 took 2 % less than what is allowed\n{table}");
+}
+
+#[cfg(target_os = "linux")]
 const GROWS: &str = r#"
 fn kilobytes() -> usize
     needs Fs
