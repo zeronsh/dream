@@ -1137,7 +1137,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn call_c(&mut self, args: &[ExprId], l: Lay) -> Place {
         const IN_REGISTERS: usize = 8;
-        const VARIADIC: [(&str, usize); 4] = [("open", 2), ("openat", 3), ("fcntl", 2), ("ioctl", 2)];
+        const VARIADIC: [(&str, usize); 5] = [("open", 2), ("openat", 3), ("fcntl", 2), ("ioctl", 2), ("shm_open", 2)];
         let ExprKind::Str(name) = self.kind(args[0]) else {
             self.unsupported("a C function whose name is not written out");
             return self.dead_place(l);

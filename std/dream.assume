@@ -352,7 +352,9 @@ outside std.sys: setpgid
 outside std.sys: setsid
 outside std.sys: setsockopt
 outside std.sys: setxattr
+outside std.sys: shm_open
 outside std.sys: shm_open2
+outside std.sys: shm_unlink
 outside std.sys: shutdown
 outside std.sys: sigaction
 outside std.sys: sigaltstack
@@ -1030,6 +1032,13 @@ std.alloc.take_bytes: ensures result != 0 && chunk_size_for(size) >= size && min
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)
+std.anew.board: aligned(at as usize)
+std.anew.forget_board: aligned(at)
+std.anew.forget_board: mine(int_to_ptr(at), ptr_load(ptr_add(int_to_ptr(at), BYTES_WORD)))
+std.anew.forget_board: ready(ptr_add(int_to_ptr(at), BYTES_WORD), 1)
+std.anew.forget_board: within(int_to_ptr(at), BYTES_WORD)
+std.anew.map_given: aligned(head as usize)
+std.anew.map_given: ready(ptr_add(int_to_ptr(head as usize), BYTES_WORD), 1)
 std.attached.attach: aligned(known)
 std.attached.attach: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
 std.attached.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
@@ -2954,6 +2963,7 @@ std.sys.event_at: ready(int_to_ptr(base + i * stride + number), 1)
 std.sys.event_at: ready(int_to_ptr(base + i * stride), 1)
 std.sys.facts_of_entry: aligned(entry + 8)
 std.sys.facts_of_entry: ready(int_to_ptr(entry + 8), 1)
+std.sys.greet_the_debugger: lasting(context, MACHINE_OF_CONTEXT + 1) && aligned(ptr_load(ptr_add(context, MACHINE_OF_CONTEXT))) && lasting(int_to_ptr(ptr_load(ptr_add(context, MACHINE_OF_CONTEXT))), PC_OF_MACHINE + 1)
 std.sys.hear_of_interfaces: aligned(at)
 std.sys.hear_of_interfaces: aligned(part)
 std.sys.hear_of_interfaces: ready(int_to_ptr(at + 16), 1)
@@ -3011,8 +3021,6 @@ std.sys.move_by_copying: mine(int_to_ptr(behind as usize), more)
 std.sys.move_mapping: ensures failed(result) || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), new) && ready(int_to_ptr(result as usize), new)
 std.sys.number_of_account: aligned(found as usize + 16)
 std.sys.number_of_account: ready(int_to_ptr(found as usize + 16), 1)
-std.sys.open_pipe: ready(ptr_add(ends, 1), 1)
-std.sys.open_pipe: ready(ptr_add(ends, i), 1)
 std.sys.own_groups: aligned(into)
 std.sys.prepare_child: aligned(plan.files)
 std.sys.raise_files: inside(ptr_add(files, i), 1)

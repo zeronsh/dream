@@ -1,0 +1,198 @@
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, int_to_ptr, on_ios, on_macos, on_windows, own_place,
+    slice_ptr, str_bytes
+}
+use std.memory.lasting
+use std.rt.{note_head_of_seats, start_itself, write_pending_output}
+use std.sys
+use std.windows
+
+pub const NEEDS_A_COPY: isize = isize.MIN
+pub const OF_KIND: usize = windows.SEATS_OF_KIND
+pub const FOR_CASES: usize = windows.FOR_CASES
+pub const FOR_A_LAW: usize = windows.FOR_A_LAW
+pub const FOR_SEEDS: usize = windows.FOR_SEEDS
+
+const ROOM: usize = 1 << 20
+const BYTES_WORD: usize = 6
+const NOTHING: usize = 0
+
+struct Taken {
+    test: usize = 0
+    count: usize = 0
+    calls: usize = 0
+    seat: usize = 0
+    board: usize = 0
+    output: usize = 0
+    errors: usize = 0
+    greets: usize = 0
+    was_seated: bool = false
+    is_proven: bool = false
+    only_copies: bool = false
+    gave_up: bool = false
+}
+
+fn taken() -> ptr<Taken>
+    ensures lasting(result, 1)
+{
+    own_place<Taken>("|dream_anew||||", Taken {})
+}
+
+@inline
+pub fn are_there() -> bool { on_windows() || on_macos() && !on_ios() }
+
+pub fn only_copies() { addr_of_mut(mut taken().place().only_copies).store(true) }
+
+pub fn give_up() { addr_of_mut(mut taken().place().gave_up).store(true) }
+
+pub fn was_seated() -> bool { on_windows() || on_macos() && taken().peek().was_seated }
+
+pub fn note_test(i: usize, count: usize) {
+    if on_windows() { return windows.note_test(i, count) }
+    addr_of_mut(mut taken().place().test).store(i + 1)
+    addr_of_mut(mut taken().place().count).store(count)
+    addr_of_mut(mut taken().place().calls).store(0)
+    addr_of_mut(mut taken().place().is_proven).store(false)
+    addr_of_mut(mut taken().place().gave_up).store(false)
+}
+
+pub fn next_call_of_test() -> usize {
+    if on_windows() { return windows.next_call_of_test() }
+    let calls = addr_of_mut(mut taken().place().calls)
+    calls.store(calls.load() + 1)
+    addr_of_mut(mut taken().place().is_proven).store(false)
+    calls.load()
+}
+
+pub fn board(bytes: usize) -> (usize, usize) {
+    if on_windows() { return windows.board_for_seats(bytes) }
+    let own = taken().peek()
+    if !on_macos() || own.test == 0 || own.only_copies || own.count > ROOM / 64 { return (0, 0) }
+    let all = ROOM + bytes
+    let section = sys.nameless_memory(all)
+    if section < 0 { return (0, 0) }
+    let section = above_the_streams(section as usize)
+    let at = sys.share_file(all, section)
+    if sys.failed(at) {
+        sys.close(section)
+        return (0, 0)
+    }
+    let head = int_to_ptr<usize>(at as usize)
+    head.add(BYTES_WORD).store(all)
+    note_head_of_seats(at as usize, own.test)
+    (at as usize + ROOM, section)
+}
+
+fn above_the_streams(fd: usize) -> usize {
+    if fd > 2 { return fd }
+    let other = sys.duplicate_above(fd, 3)
+    if other < 0 { return fd }
+    sys.close(fd)
+    other as usize
+}
+
+pub fn forget_board(board: usize, section: usize) {
+    if section == 0 { return }
+    if on_windows() { return windows.forget_board(board, section) }
+    let at = board - ROOM
+    sys.unmap(at, int_to_ptr<usize>(at).add(BYTES_WORD).load())
+    sys.close(section)
+}
+
+pub fn map_given(section: usize) -> isize {
+    let head = sys.share_file(ROOM, section)
+    if sys.failed(head) { return head }
+    let bytes = int_to_ptr<usize>(head as usize).add(BYTES_WORD).load()
+    sys.unmap(head as usize, ROOM)
+    if bytes < ROOM { -1 } else { sys.share_file(bytes, section) }
+}
+
+pub fn take(seat: usize, at: usize, log: usize, greets: usize) {
+    sys.keep_from_programs(greets)
+    let output = sys.duplicate_above(1, 3)
+    let errors = if log == 2 { sys.duplicate_above(2, 3) } else { log as isize }
+    let nothing = sys.open(slice_ptr(str_bytes("/dev/null\0")).address(), 2, 0, 0, 0)
+    if nothing >= 0 {
+        sys.become(nothing as usize, 1)
+        sys.become(nothing as usize, 2)
+        sys.close(nothing as usize)
+    }
+    if log != 2 { sys.keep_from_programs(log) }
+    taken().store(Taken {
+        seat,
+        board: at + ROOM,
+        output: max(output, 0) as usize,
+        errors: max(errors, 0) as usize,
+        greets,
+        was_seated: true
+    })
+}
+
+pub fn begin(kind: usize) -> (usize, usize) {
+    if on_windows() { return windows.begin_seat(kind) }
+    if !is_for(kind) { return (0, 0) }
+    let own = taken().load()
+    write_pending_output()
+    if own.output != 0 {
+        sys.become(own.output, 1)
+        sys.close(own.output)
+    }
+    if own.errors != 0 {
+        sys.become(own.errors, 2)
+        sys.close(own.errors)
+    }
+    if own.greets != 0 {
+        let greeting = [1u8]
+        sys.write(own.greets, slice_ptr(greeting).address(), 1)
+        sys.close(own.greets)
+    }
+    addr_of_mut(mut taken().place().seat).store(0)
+    addr_of_mut(mut taken().place().test).store(0)
+    (own.board, own.seat % OF_KIND)
+}
+
+pub fn is_for(kind: usize) -> bool {
+    if on_windows() { return windows.is_seat(kind) }
+    on_macos() && taken().peek().seat / OF_KIND == kind
+}
+
+pub fn board_given() -> usize {
+    if on_windows() { return windows.board_of_seat() }
+    taken().peek().board
+}
+
+pub fn start(section: usize, seat: usize, log: usize) -> isize {
+    if on_windows() {
+        return if section == 0 { -1 } else { windows.start_seat(section, seat, log) }
+    }
+    let own = taken().peek()
+    if !on_macos() || section == 0 || own.only_copies || own.gave_up { return NEEDS_A_COPY }
+    if own.is_proven { return start_itself(section, log, seat, NOTHING).or(NEEDS_A_COPY) }
+    var ends = [0i32; 2]
+    if sys.open_pipe(slice_ptr(ends)) < 0 { return NEEDS_A_COPY }
+    let (hears, says) = (ends[0] as usize, above_the_streams(ends[1] as usize))
+    let child = start_itself(section, log, seat, says)
+    sys.close(says)
+    defer sys.close(hears)
+    let Some(child) = child else { return NEEDS_A_COPY }
+    if is_greeted(hears) {
+        addr_of_mut(mut taken().place().is_proven).store(true)
+        return child
+    }
+    sys.tell_process(child as usize, false, 9)
+    var code = 0i32
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
+    give_up()
+    NEEDS_A_COPY
+}
+
+fn is_greeted(hears: usize) -> bool {
+    const LONGEST_WAY_THERE: usize = 3_000
+    var said = [0u8; 1]
+    loop {
+        let ready = sys.wait_for_input(hears, LONGEST_WAY_THERE)
+        if ready == 0 { return false }
+        let n = if ready < 0 { ready } else { sys.read(hears, addr_of_mut(mut said).address(), 1) }
+        if n != -4 { return n == 1 }
+    }
+}

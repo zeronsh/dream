@@ -2584,6 +2584,27 @@ pub fn memory_file(name: usize) -> isize {
 }
 
 @inline
+pub fn nameless_memory(bytes: usize) -> isize {
+    const READ_AND_WRITTEN: usize = 2
+    const ONLY_NEW: usize = 0xa00
+    const ONLY_OURS: usize = 0o600
+    if !on_macos() { return NOT_SUPPORTED }
+    var name = [0u8; 24]
+    let at = addr_of_mut(mut name).address()
+    var word = [0u64]
+    let from = addr_of_mut(mut word)
+    if random(from.address(), 8) < 0 { return NOT_SUPPORTED }
+    for i in 0..7usize { name[i] = b"/dream-"[i] }
+    for i in 0..16usize { name[7 + i] = b'a' + (from.load()[0] >> (i * 4) as u32 & 15) as u8 }
+    let file = short(c_call("shm_open", at, READ_AND_WRITTEN | ONLY_NEW, ONLY_OURS, 0, 0, 0))
+    if file < 0 { return file }
+    c_call("shm_unlink", at, 0, 0, 0, 0, 0)
+    let error = cut(file as usize, bytes)
+    if error >= 0 { return file }
+    close(file as usize)
+    error
+}
+
 pub fn become(fd: usize, other: usize) -> isize {
     if on_windows() { return windows.become(fd, other) }
     if on_bsd() {
@@ -3735,7 +3756,7 @@ pub fn enter_folder(path: usize) -> isize {
 
 @inline
 pub fn open_pipe(ends: ptr<i32>) -> isize
-    requires lent(ends, 1)
+    requires lent(ends, 2)
 {
     if on_windows() { return windows.open_pipe(ends) }
     if on_freebsd() {
@@ -3754,6 +3775,8 @@ pub fn open_pipe(ends: ptr<i32>) -> isize
 fn close_on_exec(fd: usize) {
     c_call("fcntl", fd, 2, 1, 0, 0, 0)
 }
+
+pub fn keep_from_programs(fd: usize) { if on_macos() && fd > 2 { close_on_exec(fd) } }
 
 @inline
 pub fn never_block(fd: usize, others: usize) -> isize {
@@ -4223,8 +4246,27 @@ asm arm64 fn greet_on_arm() {
     brk 0x5ca3
 }
 
+const MACHINE_OF_CONTEXT: usize = 6
+const PC_OF_MACHINE: usize = 34
+
+fn pass_the_greeting(_signal: usize, _about: usize, context: ptr<usize>)
+    requires lasting(context, MACHINE_OF_CONTEXT + 1) &&
+        aligned<usize>(context.add(MACHINE_OF_CONTEXT).load()) &&
+        lasting(int_to_ptr<usize>(context.add(MACHINE_OF_CONTEXT).load()), PC_OF_MACHINE + 1)
+{
+    let pc = int_to_ptr<usize>(context.add(MACHINE_OF_CONTEXT).load()).add(PC_OF_MACHINE)
+    pc.store(pc.load() +% 4)
+}
+
 pub fn greet_the_debugger() {
-    if on_arm() { greet_on_arm() }
+    if !on_arm() || !on_macos() { return }
+    const TELLS_THE_CONTEXT: usize = 0x41 << 32
+    var before = [0usize; 4]
+    let place = addr_of_mut(mut before).address()
+    let answer = [fn_addr(pass_the_greeting), TELLS_THE_CONTEXT, 0, 0]
+    answer_signal(BREAK, slice_ptr(answer).address(), place)
+    greet_on_arm()
+    answer_signal(BREAK, place, 0)
 }
 
 pub const WORDS_FOR_WORKERS: str = "DREAM_WORKER="
@@ -4240,6 +4282,7 @@ pub struct Handed {
     section: usize
     log: usize
     worker: usize
+    greets: usize = 0
 }
 
 pub const HEAD_OF_PROGRAM: usize = 4096
@@ -4298,7 +4341,7 @@ pub fn start_again(
         text[n] = b
         n += 1
     }
-    for word in [given.section, given.log, given.worker] {
+    for word in [given.section, given.log, given.worker, given.greets] {
         for i in 0..8usize {
             text[n] = b'a' + (word >> (28 - i * 4) & 15) as u8
             n += 1
@@ -4318,6 +4361,7 @@ pub fn start_again(
     c_call("posix_spawn_file_actions_init", doing, 0, 0, 0, 0, 0)
     defer c_call("posix_spawn_file_actions_destroy", doing, 0, 0, 0, 0, 0)
     for file in [given.section, given.log] { give_to_child(doing, file, file) }
+    if given.greets != 0 { give_to_child(doing, given.greets, given.greets) }
     var child = [0i32; 2]
     let into = addr_of_mut(mut child)
     match c_call("posix_spawn", into.address(), path, doing, 0, words, all.address()) as i32 {

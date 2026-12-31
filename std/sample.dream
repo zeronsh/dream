@@ -1,3 +1,4 @@
+use std.anew
 use std.derive.{made_of, member, rebuild, variant_pattern}
 use std.intrinsics.{
     addr_of_mut, int_to_ptr, mul_wide, on_windows, size_of, slice_ptr, str_bytes, thread_ptr
@@ -663,11 +664,13 @@ impl Trial {
     }
 
     fn starts(self, quiet: bool, work: usize) -> isize {
-        if !on_windows() { return fork() }
-        if self.section == 0 { return -1 }
-        self.block.add(WORK).store(work)
-        self.block.add(QUIET).store(quiet as usize)
-        windows.start_seat(self.section, windows.FOR_A_LAW * windows.SEATS_OF_KIND, 2)
+        if anew.are_there() {
+            self.block.add(WORK).store(work)
+            self.block.add(QUIET).store(quiet as usize)
+            let child = anew.start(self.section, anew.FOR_A_LAW * anew.OF_KIND, 2)
+            if child != anew.NEEDS_A_COPY { return child }
+        }
+        fork()
     }
 
     fn ends(self, child: isize) -> i32 {
@@ -834,13 +837,15 @@ impl Shrinking {
 }
 
 fn of_seats(bytes: usize) -> (usize, usize) {
-    let (shared, section) = windows.board_for_seats(bytes)
-    if shared != 0 { (shared, section) } else { (sys.map_private(bytes) as usize, 0) }
+    let (shared, section) = anew.board(bytes)
+    if shared != 0 { return (shared, section) }
+    let alone = if on_windows() { sys.map_private(bytes) } else { sys.map_shared(bytes) }
+    (alone as usize, 0)
 }
 
 fn block_of_choices() -> (usize, usize) {
     let bytes = WORDS * 8
-    if on_windows() { return of_seats(bytes) }
+    if anew.are_there() { return of_seats(bytes) }
     (sys.map_shared(bytes) as usize, 0)
 }
 
@@ -853,7 +858,7 @@ fn new_trial(seed: u64) -> Trial {
 fn works_if_asked(seed: u64, law: fn())
     needs Alloc
 {
-    let (at, _) = windows.begin_seat(windows.FOR_A_LAW)
+    let (at, _) = anew.begin(anew.FOR_A_LAW)
     if at == 0 { return }
     thread_ptr().add(TEST_WORD).store(at)
     let block = block_at_work()
@@ -872,7 +877,7 @@ pub fn run<E>(name: str, case: fn() fails E)
     }
     var seed = 0u64
     for b in name.bytes() { seed = seed *% 31 +% b as u64 }
-    if on_windows() { works_if_asked(seed, law) }
+    if anew.are_there() { works_if_asked(seed, law) }
     let trial = new_trial(seed)
     let block = trial.block
     var left_out = 0usize
@@ -890,7 +895,7 @@ pub fn run<E>(name: str, case: fn() fails E)
         if said * 100 < cases {
             panic("the law `{name}` says something about only {said} of {cases} random cases")
         }
-        if on_windows() { windows.forget_board(block.address(), trial.section) }
+        anew.forget_board(block.address(), trial.section)
         return
     }
     trial.keep(trial.made())

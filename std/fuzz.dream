@@ -1,5 +1,6 @@
 @trusted
 
+use std.anew
 use std.memory.{lasting, lent}
 use std.alloc.Arena
 use std.intrinsics.{
@@ -195,8 +196,9 @@ impl Shared {
     }
 
     fn forget(self, bytes: usize) {
-        if on_windows() {
-            windows.forget_board(self.table, self.board().peek().section)
+        let section = self.board().peek().section
+        if on_windows() || section != 0 {
+            anew.forget_board(self.table, section)
         } else if !on_wasm() {
             sys.unmap(self.table, bytes)
         }
@@ -254,8 +256,12 @@ fn needs_memory(at: usize, bytes: usize) {
 }
 
 fn place_of_cases(bytes: usize) -> (usize, usize) {
-    if on_windows() {
-        let (at, section) = windows.room_for_seats(bytes)
+    if anew.are_there() {
+        let (at, section) = if on_windows() {
+            windows.room_for_seats(bytes)
+        } else {
+            anew.board(bytes)
+        }
         if at != 0 { return (at, section) }
     }
     let at = if on_windows() {
@@ -1585,11 +1591,11 @@ struct Outcome {
 fn start_job(shared: Shared, who: usize, job: Job, enter: Entered, log: usize) -> isize {
     needs_memory(shared.slot(who).address(), SLOT_BYTES)
     shared.job(who).store(job)
-    if on_windows() {
+    if anew.are_there() {
+        let seat = anew.FOR_CASES * anew.OF_KIND + who
         let section = shared.board().peek().section
-        if section == 0 { return -1 }
-        let seat = windows.FOR_CASES * windows.SEATS_OF_KIND + who
-        return windows.start_seat(section, seat, if log == NONE { 2 } else { log })
+        let child = anew.start(section, seat, if log == NONE { 2 } else { log })
+        if child != anew.NEEDS_A_COPY { return child }
     }
     let child = fork()
     if child == 0 {
@@ -2196,8 +2202,8 @@ pub fn run(module: str, name: str, cases: usize, enter: fn())
 {
     let guarded = || enter()
     let entered = Entered { address: fn_addr(guarded), environment: addr_of(guarded).address() }
-    if on_windows() {
-        let (at, who) = windows.begin_seat(windows.FOR_CASES)
+    if anew.are_there() {
+        let (at, who) = anew.begin(anew.FOR_CASES)
         if at != 0 { work(Shared.lying_at(at), who, entered) }
     }
     let bytes = Shared.room()

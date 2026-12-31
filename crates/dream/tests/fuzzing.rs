@@ -309,3 +309,20 @@ fn interpreted_tests_go_on_after_made_up_values_and_give_their_memory_back() {
     let most = most_kilobytes_of_a_child();
     assert!(most < 1 << 20, "{most} KB");
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn cases_go_on_when_their_program_cannot_be_started_again_or_does_not_come_as_far_again() {
+    const NOTE: &str = "note: the tests run in copies of this process, because the program cannot be started again: ";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fuzzing-not-again");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = |first: &str| format!("use std.os.IoError\nuse std.sim.each_seed\n\nfn first()\n    needs Fs, Alloc\n    fails IoError\n{{\n    {first}\n}}\n\ntest \"first\" {{ expect try first() is Ok(_) }}\n\n@case(7)\ntest \"cases\"(n: u32) {{ expect n != 7 }}\n\ntest \"seeds\" {{\n    expect try Fs.create_dir(\"made\") is Ok(_)\n    each_seed(20, |w| {{ expect w.seed != 9 }})\n}}\n");
+    for (name, first, told) in [("stays", "Fs.save(\"other\", [])?", 0), ("removed", "Fs.remove(\"removed\")?", 1)] {
+        let _ = std::fs::remove_dir(dir.join("made"));
+        std::fs::write(dir.join(format!("{name}.dream")), program(first)).unwrap();
+        let (said, passed) = ran(&dir, &["test", "-j", "1", &format!("{name}.dream"), "-o", name]);
+        assert!(!passed && said.contains("1 passed, 2 failed") && said.contains("expected n != 7") && said.contains("seed 9 of 20 fails"), "{name}: {said}");
+        assert_eq!(said.matches(NOTE).count(), told, "{name}: {said}");
+    }
+}

@@ -1,5 +1,6 @@
 std.alloc 164
 std.android 2
+std.anew 7
 std.attached 33
 std.bare 47
 std.box 1
@@ -58,7 +59,7 @@ std.states 26
 std.str 15
 std.string 3
 std.sync 7
-std.sys 165
+std.sys 164
 std.tape 22
 std.task 191
 std.thread 87

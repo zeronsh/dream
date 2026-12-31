@@ -1012,8 +1012,8 @@ fn the_gpu_counts_what_the_processor_counts() {
 #[test]
 fn a_test_reaches_the_services_that_its_program_reaches() {
     let from = repository().join("tests/foreign/macos/services");
-    par_map(2 * MODES.len(), 1, |i| {
-        let (name, mode) = (["shader", "helper"][i / MODES.len()], MODES[i % MODES.len()]);
+    par_map(3 * MODES.len(), 1, |i| {
+        let ((name, tests), mode) = ([("shader", 1), ("helper", 1), ("cases", 5)][i / MODES.len()], MODES[i % MODES.len()]);
         let dir = folder(&format!("services-{i}"), &from);
         let file = format!("{name}.dream");
         good(dream(&dir, &[&["build", "--accept-assume", &file, "-o", "program"], mode].concat()), name);
@@ -1023,7 +1023,7 @@ fn a_test_reaches_the_services_that_its_program_reaches() {
         }
         assert_eq!(said, "answered\n", "{name} {mode:?}");
         let o = dream(&dir, &[&["test", "--again", "--accept-assume", &file], mode].concat());
-        assert!(o.status.success() && o.stderr == b"1 passed, 0 failed\n", "{name} {mode:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success() && o.stderr == format!("{tests} passed, 0 failed\n").as_bytes(), "{name} {mode:?}: {}", String::from_utf8_lossy(&o.stderr));
     });
 }
 

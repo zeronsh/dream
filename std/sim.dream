@@ -1,3 +1,4 @@
+use std.anew
 use std.memory.{aligned, lasting, lent}
 use std.dice.{Dice, MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
 use std.address.Ip
@@ -326,7 +327,11 @@ fn silence(words: usize) {
     let file = sys.open(slice_ptr(name).address(), 2, 2, 2, 0)
     if file < 0 { return }
     sys.become(file as usize, 1)
-    if words == NONE { sys.become(file as usize, 2) } else if !on_windows() { sys.become(words, 2) }
+    if words == NONE {
+        sys.become(file as usize, 2)
+    } else if !anew.was_seated() {
+        sys.become(words, 2)
+    }
 }
 
 fn words_of(board: ptr<Board>, worker: usize, job: Job) -> usize
@@ -349,6 +354,7 @@ fn listen(board: ptr<Board>, worker: usize)
 {
     let words = board.peek().words[worker]
     if on_wasm() || words == NONE { return }
+    let words = if !on_windows() && anew.was_seated() { 2usize } else { words }
     let end = max(sys.end_of(words), 0) as usize
     let from = if end > MOST_WORDS && sys.cut(words, 0) == 0 { 0 } else { end }
     addr_of(board.place().said_from[worker]).store(from)
@@ -375,15 +381,15 @@ fn begin_child(board: ptr<Board>, worker: usize)
 fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> isize
     requires lent(board, 1)
 {
-    if on_windows() {
-        if board.peek().section == 0 { return -1 }
+    if anew.are_there() {
         let words = words_of(board, worker, job)
         addr_of(board.place().job).store(job)
-        return windows.start_seat(
+        let child = anew.start(
             board.peek().section,
-            windows.FOR_SEEDS * windows.SEATS_OF_KIND + worker,
+            anew.FOR_SEEDS * anew.OF_KIND + worker,
             if words == NONE { 2 } else { words }
         )
+        if child != anew.NEEDS_A_COPY { return child }
     }
     let child = fork()
     if child == 0 { work(board, worker, job, body) }
@@ -597,11 +603,11 @@ fn board_at(at: usize) -> ptr<Board>
 pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     needs Alloc
 {
-    let call = if on_windows() { windows.next_call_of_test() } else { 0 }
-    if on_windows() && windows.is_seat(windows.FOR_SEEDS) {
-        let board = board_at(windows.board_of_seat())
+    let call = if anew.are_there() { anew.next_call_of_test() } else { 0 }
+    if anew.is_for(anew.FOR_SEEDS) {
+        let board = board_at(anew.board_given())
         if call < board.peek().job.call { return }
-        let (_, worker) = windows.begin_seat(windows.FOR_SEEDS)
+        let (_, worker) = anew.begin(anew.FOR_SEEDS)
         work(board, worker, board.peek().job, body)
     }
     let start = sys.nanos(Steady)
@@ -613,11 +619,8 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         }
     }
     let bytes = if until != 0 { ARCHIVE_AT + ARCHIVE_BYTES } else { size_of<Board>() }
-    let (shared, section) = if on_windows() {
-        windows.board_for_seats(bytes)
-    } else {
-        (0usize, 0usize)
-    }
+    let (shared, section) = if anew.are_there() { anew.board(bytes) } else { (0usize, 0usize) }
+    defer if !on_windows() { anew.forget_board(shared, section) }
     let shared = if shared != 0 { shared } else { sys.map_shared(bytes) as usize }
     if sys.failed(shared as isize) { panic("out of memory") }
     int_to_ptr<Board>(shared).store(Board { job: Job { call }, section })

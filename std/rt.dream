@@ -1,3 +1,4 @@
+use std.anew
 use std.android
 use std.bare
 use std.fmt.{Debug, Display, utf8_len}
@@ -775,26 +776,59 @@ fn handed_over() -> Option<sys.Handed> {
     let Some(text) = text_of_system(all[all.len - 1]).strip_prefix(sys.WORDS_FOR_WORKERS) else {
         return None
     }
-    if text.len != 24 { return None }
-    var words = [0usize; 3]
-    for i in 0..24usize {
+    if text.len != 32 { return None }
+    var words = [0usize; 4]
+    for i in 0..32usize {
         let digit = text.bytes()[i] -% b'a'
         if digit > 15 { return None }
         words[i / 8] = words[i / 8] << 4 | digit as usize
     }
     env_block().add(all.len - 1).store(0)
-    Some(sys.Handed { section: words[0], log: words[1], worker: words[2] })
+    Some(sys.Handed { section: words[0], log: words[1], worker: words[2], greets: words[3] })
+}
+
+@internal
+pub fn start_itself(section: usize, log: usize, worker: usize, greets: usize) -> Option<isize> {
+    let given = sys.Handed { section, log, worker, greets }
+    match sys.start_again(entry_stack().address() + 8, environment(), mark_of_program(), given) {
+        Ok(child) => Some(child)
+        Err(HasNoRoom) => None
+        Err(why) => {
+            anew.give_up()
+            tell_of_copies(why)
+            None
+        }
+    }
+}
+
+@internal
+pub fn note_head_of_seats(at: usize, test: usize) {
+    let all = tests_at(at, [])
+    all.next.add(1).store(test)
+    all.mark.store(mark_of_program())
+    all.is_watched.store(is_watched() as usize)
 }
 
 fn work_if_started_for_it(names: [str], run: fn(usize), bytes: usize) {
     let Some(given) = handed_over() else { return }
-    let shared = sys.share_file(bytes, given.section)
+    let is_seat = given.worker >= anew.OF_KIND
+    let shared = if is_seat {
+        anew.map_given(given.section)
+    } else {
+        sys.share_file(bytes, given.section)
+    }
     sys.close(given.section)
     if sys.failed(shared) { exit(0) }
     let all = tests_at(shared as usize, names)
-    if all.mark.load() != mark_of_program() || given.worker >= MOST_TEST_WORKERS { exit(0) }
+    if all.mark.load() != mark_of_program() { exit(0) }
     share_points()
     if all.is_watched.load() != 0 { sys.greet_the_debugger() }
+    if is_seat {
+        anew.take(given.worker, shared as usize, given.log, given.greets)
+        run_waiting_tests(all, run, 2)
+        exit(0)
+    }
+    if given.worker >= MOST_TEST_WORKERS { exit(0) }
     all.arrived.add(given.worker).store(HAS_ARRIVED)
     test_worker(all, run, given.log)
 }
@@ -822,7 +856,10 @@ fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize, worker: 
         all.only_copies.store(1)
     }
     let child = fork()
-    if child == 0 { test_worker(all, run, log) }
+    if child == 0 {
+        if anew.are_there() { anew.only_copies() }
+        test_worker(all, run, log)
+    }
     if child > 0 && copied_for is Some(why) { tell_of_copies(why) }
     child
 }
@@ -835,7 +872,7 @@ fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
 }
 
 fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
-    let only = if on_windows() { all.next.add(1).load() } else { 0 }
+    let only = if anew.are_there() { all.next.add(1).load() } else { 0 }
     addr_of(at_work().place().shared).store(all.next.address())
     addr_of(at_work().place().names).store(all.names)
     loop {
@@ -856,7 +893,7 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         thread_ptr().add(NAME_WORD).store(slice_ptr(all.names).add(i).address())
         thread_ptr().add(MAKER_WORD).store(0)
         status.store(TEST_RUNNING)
-        if on_windows() { windows.note_test(i, all.names.len) }
+        if anew.are_there() { anew.note_test(i, all.names.len) }
         run(i)
         if closes_what_ended() { gone.look_at_new_rests() }
         place.add(2).store(end_of_file(log))

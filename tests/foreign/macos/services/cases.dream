@@ -1,0 +1,41 @@
+@trusted
+
+use helper.ask
+use std.c.Foreign
+use std.intrinsics.addr_of_mut
+use std.sim.each_seed
+
+foreign "c" {
+    fn getpid() -> i32
+    fn proc_pidinfo(pid: i32, kind: i32, of: u64, into: usize, bytes: i32) -> i32
+}
+
+fn is_a_copy() -> bool
+    needs Foreign
+{
+    const WITH_WHAT_IT_RUNS: u32 = 0x4000
+    var about = [0u32; 34]
+    let bytes = proc_pidinfo(getpid(), 3, 0, addr_of_mut(mut about).address(), 136)
+    bytes != 136 || about[0] & WITH_WHAT_IT_RUNS == 0
+}
+
+fn main()
+    needs Foreign, Out
+{
+    Out.println(if is_a_copy() { "a copy" } else { ask() })
+}
+
+test "a test" { expect !is_a_copy() }
+
+@case(7)
+test "the cases of a test"(n: u32) {
+    expect !is_a_copy()
+    expect n != 7 || ask() == "answered"
+}
+
+test "seeds" { each_seed(20, |w| { expect !is_a_copy() && (w.seed != 7 || ask() == "answered") }) }
+
+test "seeds after others" {
+    each_seed(3, |_| {})
+    each_seed(20, |_| { expect !is_a_copy() })
+}

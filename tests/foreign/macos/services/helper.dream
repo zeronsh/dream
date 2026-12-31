@@ -32,7 +32,7 @@ foreign "c" {
 
 foreign fn hears_nothing(block: ptr<Block>, event: ptr<u8>) {}
 
-fn ask() -> str
+pub fn ask() -> str
     needs Foreign
 {
     const STAYS: u32 = 1 << 28
