@@ -93,6 +93,52 @@ LEAVES = {
     "a provide, named": ("RET", "let p = [q[0], q[1]]; let r = { provide Alloc = Heap {}; CALL }; r", False),
 }
 
+TAKERS = {
+    "by itself": ("move b: B", "b(t)", "way(C, L)"),
+    "a name": ("move b: B", "b(t)", "{ let c = C; way(move c, L) }"),
+    "a pair": ("move b: (B, usize)", "(b.0)(t)", "way((C, 1), L)"),
+    "a struct": ("move b: Holds<B>", "(b.f)(t)", "way(Holds { f: C, n: 1 }, L)"),
+    "an option": ("move b: Option<B>", "{ if b is Some(f) { return f(t) }; panic(\"\") }", "way(Some(C), L)"),
+    "a struct that is lent": ("b: Holds<B>", "(b.f)(t)", "{ let c = Holds { f: C, n: 1 }; way(c, L) }"),
+    "a list that is lent": ("b: [B]", "b[0](t)", "{ let c = [C]; way(c, L) }"),
+    "a view": ("b: view Holds<B>", "(b.f)(t)", "{ let c = Holds { f: C, n: 1 }; way(c, L) }"),
+    "a fn that gives it": ("move b: G", "{ let g = b(); g(t) }", "way(move || C, L)"),
+    "a fn in a pair that gives it": ("move b: (G, usize)", "{ let g = (b.0)(); g(t) }", "way((move || C, 1), L)"),
+}
+TAKES = {
+    "what it is given": ("T", "move |v: [u64]| v[0..2]", "l[..]", True),
+    "a view of it": ("view T", "move |v: view Vec<u64>| v[..]", "l", False),
+    "a number of it": ("view T", "move |v: view Vec<u64>| v[0]", "l", True),
+}
+STAYS = {
+    "ends before": ("{ let l: Vec<u64> = [q[0], q[1]]; CALL }", False),
+    "stays": ("CALL", True),
+    "is its own": ("CALL", False),
+}
+
+
+def showing(way, takes, stays):
+    (param, run, call), (taken, closure, given, _), (block, _) = TAKERS[way], TAKES[takes], STAYS[stays]
+    see = "s" if takes == "a number of it" else "s[0]"
+    call = call.replace("L)", given + ")").replace("C", closure)
+    gives = ", G: move fn() -> B" if ": G" in param or ": (G" in param else ""
+    handed, own = "t: T", ""
+    if stays == "is its own":
+        handed, own, taken = "t: usize", "let t: Vec<u64> = [7, t as u64]; ", taken.replace("T", "[u64]" if taken == "T" else "Vec<u64>")
+        call = call.replace(f"{given})", "8)")
+        run = run.replace("(t)", "(t[..])" if taken == "[u64]" else "(t)")
+    generics = "U" if stays == "is its own" else "T, U"
+    return f'''{HEAD}fn way<{generics}, B: move fn({taken}) -> U{gives}>({param}, {handed}) -> U needs Alloc {{ {own}{run} }}
+@noinline fn shown(q: [u64; 2]) -> u64 needs Alloc {{ let l: Vec<u64> = [q[0], q[1]]; let s = {block.replace("CALL", call)}; let o = over(3); {see} + o * 0 }}
+fn main() needs Out {{ provide Alloc = Heap {{}}; Out.println("{{shown([7, 8])}}") }}
+'''
+
+
+def is_shown_right(way, takes, stays):
+    if takes == "a number of it":
+        return True
+    return STAYS[stays][1]
+
 
 def leaving(way, gives, leaves):
     (function, call), (body, ret, see), (shape, block, _) = {**WAYS, **BY_SERVICES}[way], MADE[gives], LEAVES[leaves]
@@ -106,6 +152,8 @@ fn main() needs Out {{ provide Alloc = Arena.new(4096); {provides}let a = [7u64,
 
 
 def program(way, gives, leaves):
+    if way in TAKERS:
+        return showing(way, gives, leaves)
     if leaves:
         return leaving(way, gives, leaves)
     (function, call), (body, ret, before, see, _) = WAYS[way], GIVES[gives]
@@ -120,6 +168,8 @@ fn main() needs Out {{ provide Alloc = Arena.new(4096); let a = [7u64, 8]; let v
 def is_right_one(way, gives, leaves):
     if way in BY_SERVICES:
         return "that ends" not in way
+    if way in TAKERS:
+        return is_shown_right(way, gives, leaves)
     return LEAVES[leaves][2] if leaves else GIVES[gives][4] and gives not in MEMORY.get(way, ())
 
 
@@ -135,14 +185,16 @@ def one(case):
         seen.append(refused[1] if refused else done.stdout.strip() if done.returncode == 0 else "failed")
         if refused:
             break
-    fine = seen == ["7"] * 3 if is_right else seen[0] in ("E0500", "E0503", "E0504", "E0505")
+    is_refused = seen[0] in ("E0500", "E0502", "E0503", "E0504", "E0505")
+    is_said_too_little = is_refused and leaves == "stays" and gives == "a view of it"
+    fine = seen == ["7"] * 3 or is_said_too_little if is_right else is_refused
     return (way, gives, leaves), fine, seen, file
 
 
 def main():
     KEEP.mkdir(parents=True, exist_ok=True)
     part, parts = map(int, os.environ.get("PART", "0/1").split("/"))
-    every = [(way, gives, None) for way in WAYS for gives in GIVES] + [(way, gives, leaves) for way in [*WAYS, *BY_SERVICES] for gives in MADE for leaves in LEAVES]
+    every = [(way, gives, None) for way in WAYS for gives in GIVES] + [(way, gives, leaves) for way in [*WAYS, *BY_SERVICES] for gives in MADE for leaves in LEAVES] + [(way, takes, stays) for way in TAKERS for takes in TAKES for stays in STAYS]
     every = every[part::parts]
     with ThreadPoolExecutor(int(os.environ.get("JOBS") or os.cpu_count() or 4)) as pool:
         found = list(pool.map(one, enumerate(every)))

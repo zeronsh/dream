@@ -1,0 +1,41 @@
+struct Holds<F> { f: F, n: usize }
+
+fn of_a_pair<T, U, F: move fn(T) -> U>(move h: (F, usize), t: T) -> U { (h.0)(t) }
+
+fn of_a_struct<T, U, F: move fn(view T) -> U>(move h: Holds<F>, t: T) -> U { (h.f)(t) }
+
+fn of_one_that_is_lent<T, U, F: move fn(T) -> U>(h: Holds<F>, t: T) -> U { (h.f)(t) }
+
+fn of_a_list<T, U, F: move fn(T) -> U>(h: [F], t: T) -> U { h[0](t) }
+
+fn of_a_closure<T, U, F: move fn(T) -> U, G: move fn() -> F>(move g: G, t: T) -> U {
+    let f = g()
+    f(t)
+}
+
+fn of_its_own<U, F: move fn([u64]) -> U>(move h: (F, usize)) -> U
+    needs Alloc
+{
+    let l: Vec<u64> = [9, 9]
+    (h.0)(l[..])
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let l: Vec<u64> = [7, 8]
+    let a = of_a_pair((move |v: [u64]| v[0..1], 1), l[..])
+    let b = of_a_struct(Holds { f: move |v: view Vec<u64>| v[1], n: 1 }, l)
+    let h = Holds { f: move |v: [u64]| v[1..2], n: 1 }
+    let c = of_one_that_is_lent(h, l[..])
+    let k = [move |v: [u64]| v[0..2]]
+    let d = of_a_list(k, l[..])
+    let e = of_a_closure(move || move |v: [u64]| v[1..], l[..])
+    let f = of_its_own((move |v: [u64]| v[0] + 1, 1))
+    let g = {
+        let m: Vec<u64> = [5, 6]
+        of_a_pair((move |v: [u64]| v[..].to_vec(), 1), m[..])
+    }
+    Out.println("{a:?} {b} {c:?} {d:?} {e:?} {f} {g:?}")
+}

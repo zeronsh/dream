@@ -52,6 +52,12 @@ fn is_written_for(callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: u
     !is_asked_of_the_impl && contract.sources((i - first) as u32).is_some()
 }
 
+#[derive(Clone, Copy)]
+enum Shows {
+    Given(ExprId),
+    Inside(ClosureId),
+}
+
 #[derive(Default)]
 pub struct Keepers {
     by_move: FxHashMap<u32, Vec<u32>>,
@@ -358,18 +364,22 @@ impl<'a> Checker<'a> {
         }
         let of_the_call_around = self.lent.begin();
         let mut thrown = Val::NONE;
-        let mut named_ones: Vec<(usize, ExprId, Callback)> = vec![];
+        let mut named_ones: Vec<(usize, Shows, Callback)> = vec![];
         for (i, a) in list.iter().enumerate() {
             if let Some(cb) = contract.callbacks.get(i).and_then(|c| c.as_ref())
                 && self.closure_in(a.value).is_none()
                 && !self.is_reported_at(a.value)
             {
-                let shown = self.shown_of_arguments(a.value, &cb.body);
+                let shown = self.shown_of_arguments(Shows::Given(a.value), &cb.body);
                 if shown != [0; 2] {
-                    self.check_shown_of_arguments(callee, (i, a.value), cb, shown, first);
-                    named_ones.push((i, a.value, cb.clone()));
+                    let lends = |c: &mut Self| c.lends_of_its_own(callee, i, first);
+                    self.check_shown_of_arguments(a.value, cb, shown, &lends);
+                    named_ones.push((i, Shows::Given(a.value), cb.clone()));
                 }
             }
+        }
+        if self.reach && let Some(sig) = sig {
+            self.closures_inside((sig, targs), list, &mut named_ones);
         }
         let handed_by = if closures || !named_ones.is_empty() {
             let needs = self.handed_over(callee, sig);
@@ -434,6 +444,9 @@ impl<'a> Checker<'a> {
                     made[k] = self.join(made[k], v);
                     self.pending[first + i].val = made[k];
                     thrown = self.join(thrown, err);
+                }
+                if self.reach && let Some(sig) = sig {
+                    self.closures_inside((sig, targs), list, &mut named_ones);
                 }
                 self.pass_through_values((callee, sig, &contract), &named_ones, first, handed_by);
                 let mut is_known = true;
@@ -710,11 +723,38 @@ impl<'a> Checker<'a> {
         let hidden = flow::sources_of(!0) & !self.shows[c.0 as usize][which];
         [sink[OWNED], sink[TOP] & !hidden, sink[DEEP] & !hidden]
     }
-    fn shown_of_arguments(&mut self, given: ExprId, wanted: &Flow) -> [Sources; 2] {
-        let has = self.value_contract(given);
-        let shown = match self.closure_given_by(given) {
-            Some(c) => self.shows[c.0 as usize],
-            None => [has.result, has.error].map(|s| s[OWNED] | s[TOP] | s[DEEP]),
+    fn closures_inside(&mut self, (sig, targs): (&FnSig, Tys), list: &[Arg], named: &mut Vec<(usize, Shows, Callback)>) {
+        for (g, q) in sig.generics.params.iter().enumerate() {
+            let own = Ty::param(g as u32, q.name);
+            let (Some(TyKind::Closure(d, c, _)), Some(ft)) = (targs.get(g).map(|t| t.kind()), flow::callback_type(own, &sig.generics)) else { continue };
+            if d != self.def || self.shows[c as usize] == [0; 2] || sig.params.iter().any(|q| q.ty.erase_views() == own) {
+                continue;
+            }
+            let cb = Builder { p: self.p, props: &mut self.s.props }.callback_inside(ft, sig);
+            let of = Shows::Inside(ClosureId(c));
+            let shown = self.shown_of_arguments(of, &cb.body);
+            if shown == [0; 2] {
+                continue;
+            }
+            for (i, a) in list.iter().enumerate().filter(|(i, _)| sig.params.get(*i).is_some_and(|q| flow::leads_to_callback(q.ty, own, &sig.generics))) {
+                let is_known = named.iter().any(|x| x.0 == i && matches!(x.1, Shows::Inside(k) if k.0 == c));
+                if !is_known && !self.is_reported_at(a.value) {
+                    self.check_shown_of_arguments(a.value, &cb, shown, &|_| true);
+                    named.push((i, of, cb.clone()));
+                }
+            }
+        }
+    }
+    fn shown_of_arguments(&mut self, given: Shows, wanted: &Flow) -> [Sources; 2] {
+        let shown = match given {
+            Shows::Inside(c) => self.shows[c.0 as usize],
+            Shows::Given(e) => match self.closure_given_by(e) {
+                Some(c) => self.shows[c.0 as usize],
+                None => {
+                    let has = self.value_contract(e);
+                    [has.result, has.error].map(|s| s[OWNED] | s[TOP] | s[DEEP])
+                }
+            },
         };
         let known = [wanted.result, wanted.error].map(|s| s[OWNED] | s[TOP] | s[DEEP]);
         [0, 1].map(|i| shown[i] & !known[i] & flow::sources_of(!0) & !flow::PLACES)
@@ -723,16 +763,16 @@ impl<'a> Checker<'a> {
         let span = self.span(e);
         self.reported.iter().any(|r| r.1 == span)
     }
-    fn check_shown_of_arguments(&mut self, callee: Callee, (at, given): (usize, ExprId), cb: &Callback, shown: [Sources; 2], first: usize) {
+    fn check_shown_of_arguments(&mut self, given: ExprId, cb: &Callback, shown: [Sources; 2], lends: &dyn Fn(&mut Self) -> bool) {
         for (into, shown) in [Origin::RESULT, Origin::ERROR].into_iter().zip(shown) {
             let is_lent = |(i, a): &(usize, &flow::Argument)| [TOP, DEEP].iter().any(|slot| a.explicit >> slot & 1 != 0 && shown & source(*i, *slot) != 0);
             let more = cb.params.iter().enumerate().take(MAX_PARAMS).filter(is_lent).fold(0, |a, (i, _)| a | 1u32 << i);
-            if more != 0 && self.reach && !self.is_reported_at(given) && self.lends_of_its_own(callee, at, first) {
+            if more != 0 && self.reach && !self.is_reported_at(given) && lends(self) {
                 return self.report_lent_callback(given, into, more);
             }
         }
     }
-    fn pass_through_values(&mut self, (callee, sig, contract): (Callee, Option<&FnSig>, &Flow), named: &[(usize, ExprId, Callback)], first: usize, (services, own): (Set, Set)) {
+    fn pass_through_values(&mut self, (callee, sig, contract): (Callee, Option<&FnSig>, &Flow), named: &[(usize, Shows, Callback)], first: usize, (services, own): (Set, Set)) {
         loop {
             let mut grew = false;
             for (at, given, cb) in named {
@@ -758,6 +798,10 @@ impl<'a> Checker<'a> {
                     let now = self.join(was, more);
                     grew |= now != was;
                     self.pending[first + at].val = now;
+                    if matches!(given, Shows::Inside(_)) && let Some(pl) = self.pending[first + at].place {
+                        let val = self.join(pl.val, more);
+                        self.pending[first + at].place = Some(Place { val, ..pl });
+                    }
                 }
             }
             if !grew {
@@ -765,8 +809,12 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn params_of_callback(&self, given: ExprId) -> Vec<Ty> {
-        if let Some(c) = self.closure_given_by(given) {
+    fn params_of_callback(&self, given: Shows) -> Vec<Ty> {
+        let (closure, given) = match given {
+            Shows::Inside(c) => (Some(c), ExprId::NONE),
+            Shows::Given(e) => (self.closure_given_by(e), e),
+        };
+        if let Some(c) = closure {
             return self.b.closures[c].params.iter().map(|q| self.b.locals[q.local].ty).collect();
         }
         let t = self.called_type(given);

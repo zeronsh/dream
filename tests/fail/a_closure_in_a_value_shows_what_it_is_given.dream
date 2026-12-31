@@ -1,0 +1,82 @@
+struct Holds<F> { f: F, n: usize }
+
+fn of_a_pair<T, U, F: move fn(T) -> U>(move h: (F, usize), t: T) -> U { (h.0)(t) }
+
+fn of_a_struct<T, U, F: move fn(view T) -> U>(move h: Holds<F>, t: T) -> U { (h.f)(t) }
+
+fn of_one_that_is_lent<T, U, F: move fn(T) -> U>(h: Holds<F>, t: T) -> U { (h.f)(t) }
+
+fn of_a_list<T, U, F: move fn(T) -> U>(h: [F], t: T) -> U { h[0](t) }
+
+fn of_a_closure<T, U, F: move fn(T) -> U, G: move fn() -> F>(move g: G, t: T) -> U {
+    let f = g()
+    f(t)
+}
+
+fn of_its_own<U, F: move fn([u64]) -> U>(move h: (F, usize)) -> U
+    needs Alloc
+{
+    let l: Vec<u64> = [9, 9]
+    (h.0)(l[..])
+}
+
+fn first() -> u64
+    needs Alloc
+{
+    let s = {
+        let l: Vec<u64> = [7, 8]
+        of_a_pair((move |v: [u64]| v[0..1], 1), l[..])
+    }
+    s[0]
+}
+
+fn second() -> u64
+    needs Alloc
+{
+    let s = {
+        let l: Vec<u64> = [7, 8]
+        of_a_struct(Holds { f: move |v: view Vec<u64>| v[..], n: 1 }, l)
+    }
+    s[0]
+}
+
+fn third() -> u64
+    needs Alloc
+{
+    let s = {
+        let l: Vec<u64> = [7, 8]
+        let h = Holds { f: move |v: [u64]| v[0..1], n: 1 }
+        of_one_that_is_lent(h, l[..])
+    }
+    s[0]
+}
+
+fn fourth() -> u64
+    needs Alloc
+{
+    let s = {
+        let l: Vec<u64> = [7, 8]
+        let h = [move |v: [u64]| v[0..1]]
+        of_a_list(h, l[..])
+    }
+    s[0]
+}
+
+fn fifth() -> u64
+    needs Alloc
+{
+    let s = {
+        let l: Vec<u64> = [7, 8]
+        of_a_closure(move || move |v: [u64]| v[0..1], l[..])
+    }
+    s[0]
+}
+
+fn sixth() -> u64
+    needs Alloc
+{
+    let s = of_its_own((move |v: [u64]| v[0..1], 1))
+    s[0]
+}
+
+fn main() {}

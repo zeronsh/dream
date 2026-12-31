@@ -1264,6 +1264,19 @@ impl Builder<'_> {
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
         self.of_kept_callback(ft, generics, false)
     }
+    pub fn callback_inside(&mut self, ft: &FnTy, sig: &FnSig) -> Callback {
+        let cx = self.context(&sig.generics);
+        let given: Vec<Option<u64>> = sig.params.iter().map(|q| given_out_by(q.ty, &sig.generics).into_iter().try_fold(0, |a, t| Some(a | named_in(t)?))).collect();
+        let params = ft.params.iter().map(|q| {
+            let asked = named_in(q.1).filter(|n| *n != 0 && sig.generics.bounds.is_empty() && given.len() <= MAX_PARAMS);
+            let may_hold = |n: &Option<u64>| asked.is_none_or(|asked| n.is_none_or(|n| n & asked != 0));
+            let from = given.iter().enumerate().take(MAX_PARAMS).filter(|x| may_hold(x.1)).fold(0, |a, (i, _)| a | sources_of(1 << i));
+            let from = if asked.is_some() { from | ALLOC | SERVICES } else { !0 };
+            Argument { explicit: self.shape(&cx, q.1).explicit, from: [from; 3], held: 0 }
+        });
+        let params = params.collect();
+        Callback { params, body: Box::new(self.of_callback(ft, &sig.generics)) }
+    }
     pub fn of_kept_callback(&mut self, ft: &FnTy, generics: &Generics, is_kept: bool) -> Flow {
         let changed = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);
         let gives_run = self.any_holds_run([ft.ret].into_iter().chain(ft.fails.iter().copied()).chain(changed), generics);
@@ -2029,6 +2042,27 @@ fn add_parameter(next: &mut Vec<Ty>, t: Ty, generics: &Generics) {
         Some(ft) => next.extend(types_of_callback(ft).map(|t| with_callbacks_in_place(t, generics))),
         None => next.push(with_callbacks_in_place(t, generics)),
     }
+}
+fn given_out_by(t: Ty, generics: &Generics) -> Vec<Ty> {
+    let mut all = vec![t];
+    let mut seen = 0;
+    while let Some(t) = all.get(seen).copied() {
+        seen += 1;
+        t.any(&mut |t| {
+            let Some(ft) = callback_type(t, generics) else { return false };
+            let filled = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);
+            for t in filled.chain([ft.ret]).chain(ft.fails.iter().copied()) {
+                if !all.contains(&t) {
+                    all.push(t);
+                }
+            }
+            false
+        });
+    }
+    all
+}
+pub fn leads_to_callback(t: Ty, callback: Ty, generics: &Generics) -> bool {
+    given_out_by(t, generics).into_iter().any(|t| t.any(&mut |t| t == callback))
 }
 pub fn with_callbacks_in_place(t: Ty, generics: &Generics) -> Ty {
     let is_callback = |q: &GenericParam| matches!(q.kind, GenericKind::Implicit(b) if matches!(b.kind(), TyKind::Fn(_)));
