@@ -283,10 +283,21 @@ fn name_of(check: &Check) -> String {
     format!("{}/{}{over}", check.program, check.tests.first().unwrap_or(&""))
 }
 
+fn is_cut(check: &Check, reach: &Reach) -> bool {
+    check.program != COUNTED && check.tests.is_empty() && is_owed(check, reach)
+}
+
+fn runs_with_all_of_its_program(check: &Check, about: &BTreeSet<String>, reach: &Reach) -> bool {
+    about.is_empty() && !check.tests.is_empty() && chosen(reach).iter().any(|(c, _)| c.program == check.program && is_cut(c, reach))
+}
+
 pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, left_out: &mut Vec<String>) -> Vec<Part> {
     let mut all: Vec<Part> = vec![];
     left_out.extend(reach.changed.iter().any(|f| f.starts_with("crates/opt/src/")).then(|| RANDOM_PROGRAMS.to_owned()));
     for (check, about) in chosen(reach) {
+        if runs_with_all_of_its_program(check, &about, reach) {
+            continue;
+        }
         let Some(program) = programs.iter().find(|p| p.name == check.program) else {
             left_out.push(format!("{} (was not built)", check.program));
             continue;
@@ -299,7 +310,7 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
-        if check.program != COUNTED && check.tests.is_empty() && is_owed(check, reach) {
+        if is_cut(check, reach) {
             all.extend(crate::parts::cut(program, tests, times).into_iter().map(|p| Part { name: format!("near:{}", p.name), is_owed: true, ..p }));
             continue;
         }
@@ -501,6 +512,17 @@ mod tests {
         let mut seen = BTreeSet::new();
         let twice: Vec<String> = CHECKS.iter().map(name_of).filter(|n| !seen.insert(n.clone())).collect();
         assert!(twice.is_empty(), "{twice:?}");
+    }
+
+    #[test]
+    fn a_test_that_runs_with_all_of_its_program_runs_once() {
+        let runs_with_all = |file: &str| {
+            let reach = after(&[file]);
+            chosen(&reach).iter().filter(|(c, about)| runs_with_all_of_its_program(c, about, &reach)).map(|(c, _)| name_of(c)).collect::<Vec<_>>()
+        };
+        let ledger = "prove.lib/testing::program::std_is_proven_up_to_its_ledger".to_owned();
+        assert!(runs_with_all("crates/prove/src/term.rs").contains(&ledger));
+        assert!(!runs_with_all("std/alloc.dream").contains(&ledger));
     }
 
     #[test]
