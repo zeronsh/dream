@@ -299,6 +299,10 @@ pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, l
         let listed = crate::parts::tests_of(program);
         left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
         let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
+        if check.program != COUNTED && check.tests.is_empty() && is_owed(check, reach) {
+            all.extend(crate::parts::cut(program, tests, times).into_iter().map(|p| Part { name: format!("near:{}", p.name), is_owed: true, ..p }));
+            continue;
+        }
         let work = if about.is_empty() || matches!(check.of, Files(_) | All(..) | WithNamedClosures(..)) { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
         all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_ignored: false, is_alone: false, is_owed: is_owed(check, reach), work });
     }
