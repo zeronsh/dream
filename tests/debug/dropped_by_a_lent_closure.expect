@@ -1,0 +1,11 @@
+$ check --leaks dropped_by_a_lent_closure.dream
+dropped_by_a_lent_closure.dream:22:15: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:29:15: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:36:15: warning W0526: the memory of what `truncate` takes out, a `Vec<String>`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:41:41: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:51:33: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:51:43: warning W0526: the memory of what `clear` takes out, a `Vec<String>`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:64:15: warning W0526: the memory of what `truncate` takes out, a `Vec<String>`, is not given back to the `Heap` before that ends
+dropped_by_a_lent_closure.dream:78:57: warning W0526: the memory of what `clear` takes out, a `Vec<String>`, is not given back to the `Heap` before that ends
+8 warnings
+--- exit status 0

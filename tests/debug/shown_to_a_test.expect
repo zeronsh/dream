@@ -1,5 +1,5 @@
 $ check --leaks shown_to_a_test.dream
-shown_to_a_test.dream:17:18: warning W0526: the memory of this closure is not given back to the `Heap` before that ends: what it gives shows its `t`
+shown_to_a_test.dream:15:9: warning W0526: the memory of `t`, a `String`, is not given back to the `Heap` before that ends
 1 warning
 --- exit status 0
 $ test shown_to_a_test.dream

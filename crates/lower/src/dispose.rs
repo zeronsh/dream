@@ -83,7 +83,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn frees_each(&self) -> bool {
         let alloc = self.alloc_of_env();
-        self.cx.opts.leaks || alloc.takes_back && !alloc.is_of_std
+        self.cx.opts.leaks || alloc.takes_back && !alloc.is_of_std || self.tells_all() && self.cx.p.defs[self.frames[self.fr].def].kind == DefKind::Test
     }
     fn stays_until_the_end(&self, l: LocalId) -> bool {
         self.frames[self.fr].info.lasting.contains(l.0 as usize) && !self.frees_each() && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
@@ -722,7 +722,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.made_in_branches.iter().any(|x| x.frame == self.fr && x.e == e && x.changes)
     }
     #[inline]
-    #[inline]
     pub fn keep_for_the_branch(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
         if self.made_in_branches.is_empty() { None } else { self.keep_in_its_place(e, r, l, goes_elsewhere) }
     }
@@ -803,7 +802,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         if !self.shows_nobody_what_it_took(id) {
-            return self.tell_what_it_shows_to_a_test(l, id);
+            return;
         }
         if matches!(place, Place::Known(_)) || !self.cx.owns_in_place(lay.ty) {
             return;
